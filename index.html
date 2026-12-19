@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#2b2420">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Hamster Room</title>
-<meta name="claude:search" content="A cozy pixel-art virtual pet game: an orange hamster sits on a rug in a sunny room with a window, dresser, radio and lamp. Boop his nose, rub his head or belly, and drag snacks and a teddy from a tray to him. He yawns and naps when left alone, and the radio plays a gentle song and he dances to its beat, which he picks up by listening; a music-note button lets him listen to music playing in the room through the microphone. Tamagotchi-style toy with sound effects and gentle outdoor sounds by day, crickets at night.">
+<meta name="claude:search" content="A cozy pixel-art virtual pet game: an orange hamster sits on a rug in a sunny room with a window, dresser, radio and lamp. Boop his nose, rub his head or belly, and drag snacks and a teddy from a tray to him. He yawns and naps when left alone, and the radio plays a gentle song he dances to. Tamagotchi-style toy with sound effects and gentle outdoor sounds by day, crickets at night.">
 <style>
   html, body { margin: 0; height: 100%; background: #2b2420; overflow: hidden; position: fixed; inset: 0; }
   body { display: flex; align-items: center; justify-content: center; touch-action: none;
@@ -35,7 +35,6 @@ const RADIO = { x0: 35, y0: 43, x1: 66, y1: 64 };
 const LAMP = { x0: 70, y0: 29, x1: 97, y1: 64 };
 const TRAY = { x0: 28, y0: 135, x1: 105, y1: 159 };   // the little bench the food and teddy sit on
 const SOUND_BTN = { x0: 2, y0: 2, x1: 14, y1: 13 };   // sound on/off button, top-left of what's on screen
-const EAR_BTN = { x0: 16, y0: 2, x1: 28, y1: 13 };    // listen button: dance to music playing in the room (microphone)
 const inZ = (z, p) => p.x >= z.x0 && p.x < z.x1 && p.y >= z.y0 && p.y < z.y1;
 
 const TIMING = {
@@ -74,7 +73,6 @@ function fit() {
   Object.assign(cv.style, { width: cw + 'px', height: ch + 'px', left: left + 'px', top: top + 'px' });
   VIS_X0 = Math.max(0, Math.ceil(-left / s));
   SOUND_BTN.x0 = VIS_X0 + 2; SOUND_BTN.x1 = SOUND_BTN.x0 + 12;   // keep it in the visible top-left corner
-  EAR_BTN.x0 = SOUND_BTN.x1 + 2; EAR_BTN.x1 = EAR_BTN.x0 + 12;
 }
 addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 200)); fit();
 
@@ -384,143 +382,20 @@ const SFX = (() => {
     src.start(t);
     musicT0 = t;
     songSrc = src;
-    startTracker(songGain, t);                     // live beat tracking: listen to what the radio is playing
-  }
-  function startTracker(node, t) {
-    an = ac.createAnalyser(); an.fftSize = 1024; an.smoothingTimeConstant = 0;
-    node.connect(an);                              // the analyser only listens; it never goes to the speakers
-    fbuf = new Uint8Array(an.frequencyBinCount); fprev = new Uint8Array(an.frequencyBinCount);
-    env = []; envT = t; beatNext = null; beatPer = 0; lastCalc = 0; lastRaw = -1; havePrev = false;
-    Lhist = []; hearing = false; good = 0; bad = 0;
   }
   function stopSong() {
-    an = null; beatNext = null;
     if (!songSrc) return;
     const t = ac.currentTime;
     songGain.gain.setTargetAtTime(0, t, 0.05);     // quick fade instead of a click
     songSrc.stop(t + 0.3);
     songSrc = null;
   }
-  // ----- live beat tracking -----
-  // 1. each frame, measure how much the low/mid sound just jumped (onset strength), sampled at 60 Hz
-  // 2. every half second, find the tempo from how that pattern repeats over the last 5 s (autocorrelation)
-  //    and where the beats fall (phase), then predict the next beat
-  // 3. fire beats on the predicted times, so the dance stays steady through soft or busy passages
-  // Until 5 s of music has been heard it reacts to strong note attacks instead.
-  const FPS = 60, WIN = 300, LEAD = 0.03;          // 5 s window; fire 30 ms early to cover analysis delay
-  let an = null, fbuf = null, fprev = null, havePrev = false, env = [], envT = 0;
-  let beatNext = null, beatPer = 0, lastCalc = 0, lastRaw = -1;
-  // Is there really music with a beat? Music keeps the same tempo from one check to the next;
-  // talking, noise and silence give a different 'tempo' every time. He only dances once the tempo
-  // has held steady (9 of the last 10 checks, three times in a row), and stops after about 1.5 s without it.
-  let Lhist = [], hearing = false, good = 0, bad = 0;
-  const MIN_LEVEL = 2.5;                          // ignore a quiet room
-  function estimateTempo(now) {
-    const e = env.slice(-WIN), n = e.length, mean = e.reduce((a, b) => a + b, 0) / n;
-    const z = e.map(v => v - mean);
-    let best = -Infinity, bestL = 0, acs = [];
-    for (let L = 20; L <= 60; L++) {               // 60-180 beats a minute
-      let acc = 0;
-      for (let i = L; i < n; i++) acc += z[i] * z[i - L];
-      const bpm = 60 * FPS / L, w = Math.exp(-0.5 * (Math.log2(bpm / 115) / 0.9) ** 2);
-      acs.push(acc * w);
-      if (acc * w > best) { best = acc * w; bestL = L; }
-    }
-    Lhist.push(bestL); if (Lhist.length > 10) Lhist.shift();
-    const med = [...Lhist].sort((a, b) => a - b)[Lhist.length >> 1];
-    const steady = Lhist.length >= 10 && mean > MIN_LEVEL &&
-      Lhist.filter(L => Math.abs(L - med) <= Math.max(1, 0.03 * med)).length >= 9;
-    if (steady) { good++; bad = 0; } else { bad++; good = 0; }
-    if (!hearing && good >= 3) hearing = true;
-    if (hearing && bad >= 3) { hearing = false; }
-    if (best <= 0) return;                         // nothing to lock onto
-    let Lf = bestL;
-    const k = bestL - 20;
-    if (k > 0 && k < acs.length - 1) {              // fractional tempo
-      const a = acs[k - 1], b = acs[k], c = acs[k + 1], den = a - 2 * b + c;
-      if (den) Lf += 0.5 * (a - c) / den;
-    }
-    let bo = 0, bv = -1;                             // where the beats fall
-    for (let o = 0; o < Lf; o += 0.5) {
-      let v = 0;
-      for (let j = o; j < n; j += Lf) v += e[Math.floor(j)];
-      if (v > bv) { bv = v; bo = o; }
-    }
-    const tStart = envT - n / FPS, per = Lf / FPS;
-    let nb = tStart + (bo + Math.floor((n - 1 - bo) / Lf) * Lf) / FPS + per;
-    while (nb < now) nb += per;
-    if (beatNext === null) beatNext = nb;
-    else {
-      let diff = nb - beatNext; diff -= Math.round(diff / per) * per;
-      beatNext += Math.abs(diff) > per * 0.25 ? diff : diff * 0.3;   // re-lock on a big slip, nudge otherwise
-    }
-    beatPer = per;
-  }
-  // call once per animation frame: returns how many beats have landed since the last call
-  function detectBeats() {
-    if (!an) return 0;
-    const now = ac.currentTime;
-    if (now < envT) return 0;
-    an.getByteFrequencyData(fbuf);
-    let f = 0;
-    if (havePrev) { for (let i = 1; i < 48; i++) { const d = fbuf[i] - fprev[i]; if (d > 0) f += d; } f /= 47; }
-    fprev.set(fbuf); havePrev = true;
-    while (envT <= now) { env.push(f); envT += 1 / FPS; }
-    if (env.length > WIN * 2) env.splice(0, env.length - WIN);
-    if (env.length >= WIN && now - lastCalc > 0.5) { lastCalc = now; estimateTempo(now); }
-    let beats = 0;
-    if (micOn && !hearing) {                         // listening to the room: no steady beat, no dancing
-      if (beatNext !== null) while (now + LEAD >= beatNext) beatNext += beatPer;   // stay in step quietly
-      return 0;
-    }
-    if (beatNext === null) {                         // radio warming up: strong attacks only
-      const h = env.slice(-61, -1);
-      if (h.length >= 30) {
-        const m = h.reduce((a, b) => a + b, 0) / h.length;
-        const sd = Math.sqrt(h.reduce((a, b) => a + (b - m) ** 2, 0) / h.length);
-        if (f > m + 1.5 * sd && f > 6 && now - lastRaw > 0.35) { lastRaw = now; beats = 1; }
-      }
-    } else {
-      while (now + LEAD >= beatNext) { beats++; beatNext += beatPer; }
-    }
-    return beats;
-  }
-
   // one plain, simple click
   function switchClick() {
     noise(0.008, { freq: 3000, q: 1.5, vol: 0.35, attack: 0.001 });
   }
-  // ----- listening to music in the room (microphone) -----
-  // The sound is only measured for its beat, right here on the device: nothing is recorded or sent.
-  let micOn = false, micStream = null, micFailAt = -1e9;
-  async function toggleMic() {
-    init(); if (!ac) return false;
-    if (micOn) { stopMic(); switchClick(false); return false; }
-    try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no mic');
-      try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) {}
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    } catch (e) {
-      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e2) {}
-      micFailAt = performance.now();
-      return false;
-    }
-    if (ac.state !== 'running') resume();
-    if (musicOn) { musicOn = false; stopSong(); }   // one source at a time
-    startTracker(ac.createMediaStreamSource(micStream), ac.currentTime);
-    micOn = true;
-    switchClick(true);
-    return true;
-  }
-  function stopMic() {
-    micOn = false;
-    if (micStream) micStream.getTracks().forEach(tr => tr.stop());
-    micStream = null; an = null; beatNext = null;
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
-  }
   function toggleMusic() {
     init(); if (!ac) return false;
-    if (micOn) stopMic();
     musicOn = !musicOn;
     if (musicOn) {
       switchClick(true);
@@ -621,7 +496,7 @@ const SFX = (() => {
     if (EATS.includes(name) || name === 'teddy') happy();
   }
   return {
-    init, onStart, onFrame, onEnd, scratch, scratchStop, toggleMusic, detectBeats,
+    init, onStart, onFrame, onEnd, scratch, scratchStop, toggleMusic,
     get state() { return ac ? ac.state : 'none'; },
     // beats into the song; measured within each pass of the loop so the dance re-locks every time round
     beatPos: () => {
@@ -632,9 +507,7 @@ const SFX = (() => {
     preload: () => { if (ac) { loadSong(); startAmbience(); } },
     setAmbience,
     beatMs: BEAT * 1000,
-    get muted() { return muted; }, get musicOn() { return musicOn || micOn; }, get radioOn() { return musicOn; },
-    get hearsMusic() { return musicOn || (micOn && hearing); },
-    get micOn() { return micOn; }, get micFailed() { return performance.now() - micFailAt < 1800; }, toggleMic,
+    get muted() { return muted; }, get musicOn() { return musicOn; },
     // the sound button: silences everything (effects, radio, birds, crickets) and back
     toggleMute: () => {
       muted = !muted;
@@ -677,11 +550,8 @@ function tickPlayer(dt) {
 let state = 'idle';
 let lastActive = 0, now = 0, asleepAt = 0, nextFlourish = 0, bedtimeAt = 0;
 function scheduleFlourish() { nextFlourish = now + 2500 + Math.random() * 4000; }
-// dance frames: 0 down, 1 up-left, 2 up-right. One step per beat: down, up-left, down, up-right
-const DANCE_STEPS = [0, 1, 0, 2];
-let danceStep = 0;
 // his resting animation: swaying happily while the radio plays, otherwise breathing
-const restAnim = () => (SFX.hearsMusic ? 'dance' : 'breathing');
+const restAnim = () => (SFX.musicOn ? 'dance' : 'breathing');
 function goIdle() {
   state = 'idle'; lastActive = now; scheduleFlourish();
   play(restAnim(), { loop: true });
@@ -704,8 +574,7 @@ function updateHamster() {
   const bedtimeNow = bedtimeAt && now >= bedtimeAt;
   if (bedtimeNow && (state === 'asleep' || state === 'drowsy')) bedtimeAt = 0;   // already sleepy
   if (state === 'idle') {
-    // while he's listening to the room he never gets sleepy (only the lamp at bedtime does that)
-    if (bedtimeNow || (!SFX.micOn && now - lastActive > (SFX.musicOn ? TIMING.danceToYawn : TIMING.idleToYawn))) {
+    if (bedtimeNow || now - lastActive > (SFX.musicOn ? TIMING.danceToYawn : TIMING.idleToYawn)) {
       bedtimeAt = 0;
       state = 'busy';
       const lampBedtime = bedtimeNow;
@@ -792,7 +661,6 @@ cv.addEventListener('pointerdown', e => {
   SFX.init();
   const p = toRoom(e);
   if (inZ(SOUND_BTN, p)) { SFX.toggleMute(); return; }
-  if (inZ(EAR_BTN, p)) { SFX.toggleMic().then(on => { if (on) setRadio(false); if (state === 'drowsy') goIdle(); }); return; }
   if (inZ(RADIO, p)) { setRadio(SFX.toggleMusic()); if (state === 'drowsy') goIdle(); return; }
   if (inZ(LAMP, p)) {
     lampOn = !lampOn; SFX.lampClick(lampOn);
@@ -867,7 +735,7 @@ function updateCursor(p) {
   if (pointer.drag) c = 'grabbing';
   else if (itemAt(p)) c = 'grab';
   else if (inZ(TRAY, p) && emptySpotAt(p)) c = 'pointer';
-  else if (inZ(RADIO, p) || inZ(LAMP, p) || inZ(SOUND_BTN, p) || inZ(EAR_BTN, p)) c = 'pointer';
+  else if (inZ(RADIO, p) || inZ(LAMP, p) || inZ(SOUND_BTN, p)) c = 'pointer';
   else if (state === 'asleep' && inZ(ZONE.body, p)) c = 'pointer';
   else if (canInteract() && inZ(ZONE.body, p)) c = 'pointer';
   cv.style.cursor = c;
@@ -942,7 +810,6 @@ function draw() {
   drawFilter(tod.now, k);
   drawRadioLight();
   drawSoundButton();   // on top of everything, so it looks the same day and night
-  drawEarButton();
 }
 
 // sound on/off button: a little rounded plate with a speaker on it,
@@ -963,30 +830,6 @@ const SPK_OFF = [
   '####.#.#',
   '..##....',
   '...#....'];
-// listen button: a music note. Lit up while he's listening to the room; a little cross if the microphone isn't allowed
-const NOTE = [
-  '....###.',
-  '....#.##',
-  '....#...',
-  '....#...',
-  '..###...',
-  '.####...',
-  '..##....'];
-const NOTE_X = ['#....#', '.#..#.', '..##..', '..##..', '.#..#.', '#....#'];
-let earPulse = 0;
-function drawEarButton() {
-  const x0 = EAR_BTN.x0, y0 = EAR_BTN.y0, W = 12, H = 11, on = SFX.micOn, fail = SFX.micFailed;
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
-  ctx.fillRect(x0 + 1, y0 + H, W - 2, 1);
-  ctx.fillStyle = '#452828';
-  ctx.fillRect(x0 + 1, y0, W - 2, H); ctx.fillRect(x0, y0 + 1, W, H - 2);
-  ctx.fillStyle = on ? '#c8f5b4' : '#e3d6c4';
-  ctx.fillRect(x0 + 1, y0 + 1, W - 2, H - 2);
-  ctx.fillStyle = fail ? '#b03a2e' : on ? '#2f6b2a' : '#9c8a7a';
-  const lift = on && earPulse > 0 ? 1 : 0;            // the note hops on each beat it hears
-  (fail ? NOTE_X : NOTE).forEach((r, y) =>
-    [...r].forEach((ch, x) => { if (ch === '#') ctx.fillRect(x0 + 2 + x + (fail ? 1 : 0), y0 + 2 + y - lift + (fail ? 1 : 0), 1, 1); }));
-}
 function drawSoundButton() {
   const x0 = SOUND_BTN.x0, y0 = SOUND_BTN.y0, W = 12, H = 11, off = SFX.muted;
   ctx.fillStyle = 'rgba(0,0,0,0.3)';
@@ -1009,7 +852,7 @@ function setRadio(on) {
 function updateRadio() {}
 // the radio's green light shines through the dark, so it's drawn after the night lighting
 function drawRadioLight() {
-  if (!SFX.radioOn) return;
+  if (!SFX.musicOn) return;
   ctx.fillStyle = '#00ff26';
   for (const [x, y] of A.radio.led) ctx.fillRect(RADIO.x0 + x, RADIO.y0 + y, 1, 1);
 }
@@ -1134,13 +977,12 @@ function frame(t) {
   if (pointer.down || pointer.drag) { if (state === 'idle' || state === 'drowsy') lastActive = now; }
   if (state === 'drowsy' && pointer.down) goIdle();
   tickPlayer(dt);
-  earPulse = Math.max(0, earPulse - dt);
-  if (player.name === 'dance') {               // dance to the beats heard live (radio or the room)
-    const nb = SFX.detectBeats();
-    if (nb) earPulse = 120;
-    danceStep = (danceStep + nb) % DANCE_STEPS.length;
-    player.frame = DANCE_STEPS[danceStep];
-  } else if (SFX.musicOn && SFX.detectBeats()) earPulse = 120;   // keep listening while he's busy, so he's in time when he's back
+  if (player.name === 'dance') {               // lock the dance to the music's beat
+    const b = SFX.beatPos();
+    // hamster_dance frames are 606 ms = one beat each at 99 BPM
+    const perBeat = Math.max(1, Math.round(SFX.beatMs / (ANIM.dance.d[0] || SFX.beatMs)));
+    if (b >= 0) player.frame = Math.floor(b * perBeat) % ANIM.dance.n;
+  }
   updateHamster();
   updateRub();
   updateItems(dt);
