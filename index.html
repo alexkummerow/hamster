@@ -391,6 +391,7 @@ const SFX = (() => {
     node.connect(an);                              // the analyser only listens; it never goes to the speakers
     fbuf = new Uint8Array(an.frequencyBinCount); fprev = new Uint8Array(an.frequencyBinCount);
     env = []; envT = t; beatNext = null; beatPer = 0; lastCalc = 0; lastRaw = -1; havePrev = false;
+    Lhist = []; hearing = false; good = 0; bad = 0;
   }
   function stopSong() {
     an = null; beatNext = null;
@@ -409,6 +410,11 @@ const SFX = (() => {
   const FPS = 60, WIN = 300, LEAD = 0.03;          // 5 s window; fire 30 ms early to cover analysis delay
   let an = null, fbuf = null, fprev = null, havePrev = false, env = [], envT = 0;
   let beatNext = null, beatPer = 0, lastCalc = 0, lastRaw = -1;
+  // Is there really music with a beat? Music keeps the same tempo from one check to the next;
+  // talking, noise and silence give a different 'tempo' every time. He only dances once the tempo
+  // has held steady (9 of the last 10 checks, three times in a row), and stops after about 1.5 s without it.
+  let Lhist = [], hearing = false, good = 0, bad = 0;
+  const MIN_LEVEL = 2.5;                          // ignore a quiet room
   function estimateTempo(now) {
     const e = env.slice(-WIN), n = e.length, mean = e.reduce((a, b) => a + b, 0) / n;
     const z = e.map(v => v - mean);
@@ -420,7 +426,14 @@ const SFX = (() => {
       acs.push(acc * w);
       if (acc * w > best) { best = acc * w; bestL = L; }
     }
-    if (best <= 0) return;
+    Lhist.push(bestL); if (Lhist.length > 10) Lhist.shift();
+    const med = [...Lhist].sort((a, b) => a - b)[Lhist.length >> 1];
+    const steady = Lhist.length >= 10 && mean > MIN_LEVEL &&
+      Lhist.filter(L => Math.abs(L - med) <= Math.max(1, 0.03 * med)).length >= 9;
+    if (steady) { good++; bad = 0; } else { bad++; good = 0; }
+    if (!hearing && good >= 3) hearing = true;
+    if (hearing && bad >= 3) { hearing = false; }
+    if (best <= 0) return;                         // nothing to lock onto
     let Lf = bestL;
     const k = bestL - 20;
     if (k > 0 && k < acs.length - 1) {              // fractional tempo
@@ -456,7 +469,11 @@ const SFX = (() => {
     if (env.length > WIN * 2) env.splice(0, env.length - WIN);
     if (env.length >= WIN && now - lastCalc > 0.5) { lastCalc = now; estimateTempo(now); }
     let beats = 0;
-    if (beatNext === null) {                         // warming up: strong attacks only
+    if (micOn && !hearing) {                         // listening to the room: no steady beat, no dancing
+      if (beatNext !== null) while (now + LEAD >= beatNext) beatNext += beatPer;   // stay in step quietly
+      return 0;
+    }
+    if (beatNext === null) {                         // radio warming up: strong attacks only
       const h = env.slice(-61, -1);
       if (h.length >= 30) {
         const m = h.reduce((a, b) => a + b, 0) / h.length;
@@ -616,6 +633,7 @@ const SFX = (() => {
     setAmbience,
     beatMs: BEAT * 1000,
     get muted() { return muted; }, get musicOn() { return musicOn || micOn; }, get radioOn() { return musicOn; },
+    get hearsMusic() { return musicOn || (micOn && hearing); },
     get micOn() { return micOn; }, get micFailed() { return performance.now() - micFailAt < 1800; }, toggleMic,
     // the sound button: silences everything (effects, radio, birds, crickets) and back
     toggleMute: () => {
@@ -663,7 +681,7 @@ function scheduleFlourish() { nextFlourish = now + 2500 + Math.random() * 4000; 
 const DANCE_STEPS = [0, 1, 0, 2];
 let danceStep = 0;
 // his resting animation: swaying happily while the radio plays, otherwise breathing
-const restAnim = () => (SFX.musicOn ? 'dance' : 'breathing');
+const restAnim = () => (SFX.hearsMusic ? 'dance' : 'breathing');
 function goIdle() {
   state = 'idle'; lastActive = now; scheduleFlourish();
   play(restAnim(), { loop: true });
@@ -686,7 +704,8 @@ function updateHamster() {
   const bedtimeNow = bedtimeAt && now >= bedtimeAt;
   if (bedtimeNow && (state === 'asleep' || state === 'drowsy')) bedtimeAt = 0;   // already sleepy
   if (state === 'idle') {
-    if (bedtimeNow || now - lastActive > (SFX.musicOn ? TIMING.danceToYawn : TIMING.idleToYawn)) {
+    // while he's listening to the room he never gets sleepy (only the lamp at bedtime does that)
+    if (bedtimeNow || (!SFX.micOn && now - lastActive > (SFX.musicOn ? TIMING.danceToYawn : TIMING.idleToYawn))) {
       bedtimeAt = 0;
       state = 'busy';
       const lampBedtime = bedtimeNow;
