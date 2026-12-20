@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#2b2420">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Hamster Room</title>
-<meta name="claude:search" content="A cozy pixel-art virtual pet game: an orange hamster sits on a rug in a sunny room with a window, dresser, radio and lamp. Boop his nose, rub his head or belly, and drag snacks and a teddy from a tray to him. He yawns and naps when left alone, and the radio plays a gentle song and he dances to its beat, which he picks up by listening; a music-note button lets him listen to music playing in the room through the microphone and dance for as long as it plays. Tamagotchi-style toy with sound effects and gentle outdoor sounds by day, crickets at night.">
+<meta name="claude:search" content="A cozy pixel-art virtual pet game: an orange hamster sits on a rug in a sunny room with a window, dresser, radio and lamp. Boop his nose, rub his head or belly, and drag snacks and a teddy from a tray to him. He yawns and naps when left alone, and the radio plays a gentle song and he dances to its beat, which he picks up by listening; Tamagotchi-style toy with sound effects and gentle outdoor sounds by day, crickets at night.">
 <style>
   html, body { margin: 0; height: 100%; background: #2b2420; overflow: hidden; position: fixed; inset: 0; }
   body { display: flex; align-items: center; justify-content: center; touch-action: none;
@@ -35,7 +35,6 @@ const RADIO = { x0: 35, y0: 43, x1: 66, y1: 64 };
 const LAMP = { x0: 70, y0: 29, x1: 97, y1: 64 };
 const TRAY = { x0: 28, y0: 135, x1: 105, y1: 159 };   // the little bench the food and teddy sit on
 const SOUND_BTN = { x0: 2, y0: 2, x1: 14, y1: 13 };   // sound on/off button, top-left of what's on screen
-const EAR_BTN = { x0: 16, y0: 2, x1: 28, y1: 13 };    // listen button: dance to music playing in the room (microphone)
 const inZ = (z, p) => p.x >= z.x0 && p.x < z.x1 && p.y >= z.y0 && p.y < z.y1;
 
 const TIMING = {
@@ -74,7 +73,6 @@ function fit() {
   Object.assign(cv.style, { width: cw + 'px', height: ch + 'px', left: left + 'px', top: top + 'px' });
   VIS_X0 = Math.max(0, Math.ceil(-left / s));
   SOUND_BTN.x0 = VIS_X0 + 2; SOUND_BTN.x1 = SOUND_BTN.x0 + 12;   // keep it in the visible top-left corner
-  EAR_BTN.x0 = SOUND_BTN.x1 + 2; EAR_BTN.x1 = EAR_BTN.x0 + 12;
 }
 addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 200)); fit();
 
@@ -488,10 +486,6 @@ const SFX = (() => {
     }
     detectBeats.last = now;
     let beats = 0;
-    if (micOn && !hearing) {                         // listening to the room: no steady beat, no dancing
-      if (beatNext !== null) while (now + LEAD >= beatNext) beatNext += beatPer;   // stay in step quietly
-      return 0;
-    }
     if (beatNext === null) {                         // radio warming up: strong attacks only
       const h = env.slice(-61, -1);
       if (h.length >= 30) {
@@ -509,37 +503,8 @@ const SFX = (() => {
   function switchClick() {
     noise(0.008, { freq: 3000, q: 1.5, vol: 0.35, attack: 0.001 });
   }
-  // ----- listening to music in the room (microphone) -----
-  // The sound is only measured for its beat, right here on the device: nothing is recorded or sent.
-  let micOn = false, micStream = null, micFailAt = -1e9;
-  async function toggleMic() {
-    init(); if (!ac) return false;
-    if (micOn) { stopMic(); switchClick(false); return false; }
-    try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no mic');
-      try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) {}
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    } catch (e) {
-      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e2) {}
-      micFailAt = performance.now();
-      return false;
-    }
-    if (ac.state !== 'running') resume();
-    if (musicOn) { musicOn = false; stopSong(); }   // one source at a time
-    startTracker(ac.createMediaStreamSource(micStream), ac.currentTime);
-    micOn = true;
-    switchClick(true);
-    return true;
-  }
-  function stopMic() {
-    micOn = false;
-    if (micStream) micStream.getTracks().forEach(tr => tr.stop());
-    micStream = null; an = null; beatNext = null;
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
-  }
   function toggleMusic() {
     init(); if (!ac) return false;
-    if (micOn) stopMic();
     musicOn = !musicOn;
     if (musicOn) {
       switchClick(true);
@@ -651,9 +616,8 @@ const SFX = (() => {
     preload: () => { if (ac) { loadSong(); startAmbience(); } },
     setAmbience,
     beatMs: BEAT * 1000,
-    get muted() { return muted; }, get musicOn() { return musicOn || micOn; }, get radioOn() { return musicOn; },
-    get hearsMusic() { return musicOn || (micOn && hearing); },
-    get micOn() { return micOn; }, get micFailed() { return performance.now() - micFailAt < 1800; }, toggleMic,
+    get muted() { return muted; }, get musicOn() { return musicOn; }, get radioOn() { return musicOn; },
+    get hearsMusic() { return musicOn; },
     // the sound button: silences everything (effects, radio, birds, crickets) and back
     toggleMute: () => {
       muted = !muted;
@@ -723,8 +687,7 @@ function updateHamster() {
   const bedtimeNow = bedtimeAt && now >= bedtimeAt;
   if (bedtimeNow && (state === 'asleep' || state === 'drowsy')) bedtimeAt = 0;   // already sleepy
   if (state === 'idle') {
-    // while he's listening to the room he never gets sleepy (only the lamp at bedtime does that)
-    if (bedtimeNow || (!SFX.micOn && now - lastActive > (SFX.musicOn ? TIMING.danceToYawn : TIMING.idleToYawn))) {
+    if (bedtimeNow || (now - lastActive > (SFX.musicOn ? TIMING.danceToYawn : TIMING.idleToYawn))) {
       bedtimeAt = 0;
       state = 'busy';
       const lampBedtime = bedtimeNow;
@@ -811,7 +774,6 @@ cv.addEventListener('pointerdown', e => {
   SFX.init();
   const p = toRoom(e);
   if (inZ(SOUND_BTN, p)) { SFX.toggleMute(); return; }
-  if (inZ(EAR_BTN, p)) { SFX.toggleMic().then(on => { if (on) setRadio(false); if (state === 'drowsy') goIdle(); }); return; }
   if (inZ(RADIO, p)) { setRadio(SFX.toggleMusic()); if (state === 'drowsy') goIdle(); return; }
   if (inZ(LAMP, p)) {
     lampOn = !lampOn; SFX.lampClick(lampOn);
@@ -886,7 +848,7 @@ function updateCursor(p) {
   if (pointer.drag) c = 'grabbing';
   else if (itemAt(p)) c = 'grab';
   else if (inZ(TRAY, p) && emptySpotAt(p)) c = 'pointer';
-  else if (inZ(RADIO, p) || inZ(LAMP, p) || inZ(SOUND_BTN, p) || inZ(EAR_BTN, p)) c = 'pointer';
+  else if (inZ(RADIO, p) || inZ(LAMP, p) || inZ(SOUND_BTN, p)) c = 'pointer';
   else if (state === 'asleep' && inZ(ZONE.body, p)) c = 'pointer';
   else if (canInteract() && inZ(ZONE.body, p)) c = 'pointer';
   cv.style.cursor = c;
@@ -961,7 +923,6 @@ function draw() {
   drawFilter(tod.now, k);
   drawRadioLight();
   drawSoundButton();   // on top of everything, so it looks the same day and night
-  drawEarButton();
 }
 
 // sound on/off button: a little rounded plate with a speaker on it,
@@ -982,30 +943,7 @@ const SPK_OFF = [
   '####.#.#',
   '..##....',
   '...#....'];
-// listen button: a music note. Lit up while he's listening to the room; a little cross if the microphone isn't allowed
-const NOTE = [
-  '....###.',
-  '....#.##',
-  '....#...',
-  '....#...',
-  '..###...',
-  '.####...',
-  '..##....'];
-const NOTE_X = ['#....#', '.#..#.', '..##..', '..##..', '.#..#.', '#....#'];
 let earPulse = 0;
-function drawEarButton() {
-  const x0 = EAR_BTN.x0, y0 = EAR_BTN.y0, W = 12, H = 11, on = SFX.micOn, fail = SFX.micFailed;
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
-  ctx.fillRect(x0 + 1, y0 + H, W - 2, 1);
-  ctx.fillStyle = '#452828';
-  ctx.fillRect(x0 + 1, y0, W - 2, H); ctx.fillRect(x0, y0 + 1, W, H - 2);
-  ctx.fillStyle = on ? '#c8f5b4' : '#e3d6c4';
-  ctx.fillRect(x0 + 1, y0 + 1, W - 2, H - 2);
-  ctx.fillStyle = fail ? '#b03a2e' : on ? '#2f6b2a' : '#9c8a7a';
-  const lift = on && earPulse > 0 ? 1 : 0;            // the note hops on each beat it hears
-  (fail ? NOTE_X : NOTE).forEach((r, y) =>
-    [...r].forEach((ch, x) => { if (ch === '#') ctx.fillRect(x0 + 2 + x + (fail ? 1 : 0), y0 + 2 + y - lift + (fail ? 1 : 0), 1, 1); }));
-}
 function drawSoundButton() {
   const x0 = SOUND_BTN.x0, y0 = SOUND_BTN.y0, W = 12, H = 11, off = SFX.muted;
   ctx.fillStyle = 'rgba(0,0,0,0.3)';
