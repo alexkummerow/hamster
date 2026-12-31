@@ -6,12 +6,13 @@
 <meta name="theme-color" content="#2b2420">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Hamster Room</title>
-<meta name="claude:search" content="A cozy pixel-art virtual pet game: an orange hamster sits on a rug in a sunny room with a window, dresser, radio and lamp. Boop his nose, rub his head or belly, and drag snacks and a teddy from a tray to him. He yawns and naps when left alone, and the radio plays a gentle song and he dances to its beat, which he picks up by listening; Tamagotchi-style toy with sound effects and gentle outdoor sounds by day, crickets at night.">
+<meta name="claude:search" content="A cozy pixel-art virtual pet game: a hamster you adopt (ginger, cocoa or silver) sits on a rug in a sunny room with a window, dresser, radio and lamp. Boop his nose, brush his head or belly with a little brush, shoot a basketball at a hoop that slides in, paint the walls, dresser, lamp, radio and rug with colour sliders, scroll the tray, and drag snacks and a teddy from a tray to him. He yawns and naps when left alone, and the radio plays a gentle song and he dances to its beat, which he picks up by listening; Tamagotchi-style toy with sound effects and gentle outdoor sounds by day, crickets at night.">
 <style>
   html, body { margin: 0; height: 100%; background: #2b2420; overflow: hidden; position: fixed; inset: 0; }
   body { display: flex; align-items: center; justify-content: center; touch-action: none;
          -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block; touch-action: none; position: absolute; }
+  #adopt { z-index: 10; }
 </style>
 </head>
 <body>
@@ -35,7 +36,30 @@ const RADIO = { x0: 35, y0: 43, x1: 66, y1: 64 };
 const LAMP = { x0: 70, y0: 29, x1: 97, y1: 64 };
 const TRAY = { x0: 28, y0: 135, x1: 105, y1: 159 };   // the little bench the food and teddy sit on
 const SOUND_BTN = { x0: 2, y0: 2, x1: 14, y1: 13 };   // sound on/off button, top-left of what's on screen
+const RESET_BTN = { x0: 119, y0: 2, x1: 131, y1: 13 }; // pick a different hamster, top-right of what's on screen
+const PAINT_BTN = { x0: 105, y0: 2, x1: 117, y1: 13 }; // paint the room, just left of that
 const inZ = (z, p) => p.x >= z.x0 && p.x < z.x1 && p.y >= z.y0 && p.y < z.y1;
+// is this point on the hamster himself? Checks the solid pixels of the frame he's showing right now
+// (not his see-through shadow), with a pixel of give round the edge.
+function onHamster(p, give = 1) {
+  if (typeof player === 'undefined' || !player.name) return false;
+  const a = ANIM[player.name]; if (!a) return false;
+  const im = a.im, key = '__solid';
+  if (!im[key]) {
+    const c = document.createElement('canvas'); c.width = im.naturalWidth || im.width; c.height = im.naturalHeight || im.height;
+    const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data, m = new Uint8Array(c.width * c.height);
+    for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] === 255 ? 1 : 0;
+    im[key] = { m, w: c.width };
+  }
+  const { m, w } = im[key], fx = player.frame * 63;
+  const x = Math.floor(p.x - HX), y = Math.floor(p.y - HY);
+  for (let dy = -give; dy <= give; dy++) for (let dx = -give; dx <= give; dx++) {
+    const xx = x + dx, yy = y + dy;
+    if (xx >= 0 && xx < 63 && yy >= 0 && yy < 64 && m[yy * w + fx + xx]) return true;
+  }
+  return false;
+}
 
 const TIMING = {
   idleToYawn: 20000,     // ms of no interaction before he yawns
@@ -56,7 +80,7 @@ ctx.imageSmoothingEnabled = false;
 // room at a whole-number scale.
 const MIN_VISIBLE_W = 80;   // never crop narrower than this many art pixels (keeps the tray whole)
 const FOCUS_X = 66.5;       // centre of the hamster; cropping is centred here
-let VIS_X0 = 0;             // leftmost art column currently on screen
+let VIS_X0 = 0, VIS_X1 = 133;             // leftmost art column currently on screen
 function fit() {
   const vw = innerWidth, vh = innerHeight, dpr = window.devicePixelRatio || 1;
   let s;
@@ -73,6 +97,9 @@ function fit() {
   Object.assign(cv.style, { width: cw + 'px', height: ch + 'px', left: left + 'px', top: top + 'px' });
   VIS_X0 = Math.max(0, Math.ceil(-left / s));
   SOUND_BTN.x0 = VIS_X0 + 2; SOUND_BTN.x1 = SOUND_BTN.x0 + 12;   // keep it in the visible top-left corner
+  VIS_X1 = Math.min(W, Math.floor((vw - left) / s));
+  RESET_BTN.x1 = VIS_X1 - 2; RESET_BTN.x0 = RESET_BTN.x1 - 12;   // and this one in the visible top-right corner
+  PAINT_BTN.x1 = RESET_BTN.x0 - 2; PAINT_BTN.x0 = PAINT_BTN.x1 - 12;
 }
 addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 200)); fit();
 
@@ -87,9 +114,316 @@ const IM = { back: img(A.back),  radio: img(A.radio.src), lampOff: img(A.lamp.of
 let lampOn = false;
 const ANIM = {};
 for (const [k, a] of Object.entries(A.anims)) ANIM[k] = { ...a, im: img(a.src) };
+// ---------- coat colours: the fur is two colours (main + stripes); everything else stays the same ----------
+const FUR = [[240, 140, 61], [170, 86, 18]];
+const COATS = {
+  ginger: { fur: [[240, 140, 61], [170, 86, 18]] },   // the original
+  cocoa:  { fur: [[158, 100, 68], [101, 60, 40]] },
+  silver: { fur: [[178, 172, 170], [114, 108, 110]] },
+};
+const COAT_KEY = 'hamsterRoom.coat.v10';
+function savedCoat() { try { const c = localStorage.getItem(COAT_KEY); return COATS[c] ? c : null; } catch (e) { return null; } }
+function saveCoat(c) { try { localStorage.setItem(COAT_KEY, c); } catch (e) {} }
+// a canvas copy of a (decoded) sprite sheet with the fur swapped
+function recolor(im, coat) {
+  const c = document.createElement('canvas'); c.width = im.naturalWidth || im.width; c.height = im.naturalHeight || im.height;
+  const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+  if (coat === 'ginger') return c;
+  const to = COATS[coat].fur, d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+  for (let i = 0; i < p.length; i += 4) {
+    if (p[i + 3] !== 255) continue;
+    for (let f = 0; f < FUR.length; f++)
+      if (p[i] === FUR[f][0] && p[i + 1] === FUR[f][1] && p[i + 2] === FUR[f][2]) { p[i] = to[f][0]; p[i + 1] = to[f][1]; p[i + 2] = to[f][2]; break; }
+  }
+  g.putImageData(d, 0, 0); return c;
+}
+function applyCoat(coat) {
+  for (const a of Object.values(ANIM)) { if (!a.orig) a.orig = a.im; a.im = coat === 'ginger' ? a.orig : recolor(a.orig, coat); }
+}
+
+// the brush: drawn here in the same flat style as the snacks (9x11, no outline)
+const BRUSH_PX = [                // the grooming block: wooden back, tan bristles underneath
+  '.........',
+  '..wwwww..',
+  '.wwwwwww.',
+  'wwwwwwwww',
+  'wwwwwwwww',
+  'sssssssss',
+  'sssssssss',
+  'sssssssss',
+  's.s.s.s.s',
+  '.........',
+  '.........'];
+const BRUSH_COL = { w: '#b96f22', s: '#e7c39e' };
+function brushImage() {
+  const c = document.createElement('canvas'); c.width = 9; c.height = 11;
+  const g = c.getContext('2d');
+  BRUSH_PX.forEach((r, y) => [...r].forEach((ch, x) => {
+    if (ch === '.') return;
+    g.fillStyle = BRUSH_COL[ch]; g.fillRect(x, y, 1, 1);
+  }));
+  return c;
+}
 const ITEMS = {};
+// the tray scrolls sideways; each thing has a slot on it (sx) and its spot on screen is sx - trayScroll
+ITEMS.brush = { x: 33, y: 140, w: 9, h: 11, im: brushImage(), cx: 33, cy: 140, hidden: false, returning: false, tool: true, sx: 33 };
 for (const [k, it] of Object.entries(A.items))
-  ITEMS[k] = { ...it, im: img(it.src), cx: it.x, cy: it.y, hidden: false, returning: false };
+  ITEMS[k] = { ...it, im: img(it.src), cx: it.x + 14, cy: it.y, hidden: false, returning: false, sx: it.x + 14, x: it.x + 14 };
+// ---------- the ball ----------
+const BALL_MASK = ['...#####...', '..#######..', '.#########.', '###########', '###########', '###########', '###########', '###########', '.#########.', '..#######..', '...#####...'];
+// a basketball: orange with dark seams. Resting (and in the tray or your hand) it shows the full ball with its curved
+// side seams; while it rolls the cross of seams turns round its middle (16 steps a turn).
+const BALL_ORANGE = '#e87934', BALL_SEAM = '#452828', BALL_STEPS = 16;
+const BALL_REST_PX = ['...OOkOO...', '..OkOkOkO..', '.OOkOkOkOO.', 'OOkOOkOOkOO', 'OkOOOkOOOkO', 'kkkkkkkkkkk',
+                      'OkOOOkOOOkO', 'OOkOOkOOkOO', '.OOkOkOkOO.', '..OkOkOkO..', '...OOkOO...'];
+const BALL_REST = (() => {
+  const c = document.createElement('canvas'); c.width = 11; c.height = 11; const g = c.getContext('2d');
+  BALL_REST_PX.forEach((r, y) => [...r].forEach((ch, x) => { if (ch === '.') return; g.fillStyle = ch === 'k' ? BALL_SEAM : BALL_ORANGE; g.fillRect(x, y, 1, 1); }));
+  return c;
+})();
+const BALL_FR = Array.from({ length: BALL_STEPS }, (_, k) => {
+  const c = document.createElement('canvas'); c.width = 11; c.height = 11;
+  const g = c.getContext('2d'), th = k * 2 * Math.PI / BALL_STEPS, sn = Math.sin(th), cs = Math.cos(th);
+  BALL_MASK.forEach((r, y) => [...r].forEach((ch, x) => {
+    if (ch !== '#') return;
+    const u = (x - 5) * cs + (y - 5) * sn, v = -(x - 5) * sn + (y - 5) * cs;
+    g.fillStyle = Math.abs(u) < 0.5 || Math.abs(v) < 0.5 ? BALL_SEAM : BALL_ORANGE; g.fillRect(x, y, 1, 1);
+  }));
+  return c;
+});
+ITEMS.ball = { x: 0, y: 140, w: 11, h: 11, im: BALL_REST, cx: 0, cy: 140, hidden: false, returning: false, toy: true,
+               sx: Math.max(...Object.values(ITEMS).map(it => it.sx + it.w)) + 5 };
+ITEMS.ball.x = ITEMS.ball.cx = ITEMS.ball.sx;
+const GROUND = 134;                                  // the rug just in front of his feet: the ball bounces in front of him
+const BALL_R = 5.5;
+const ball = { free: false, x: 0, y: 0, vx: 0, vy: 0, roll: 0, restFor: 0, hitAt: 0 };
+const drag = { hist: [] };                           // recent drag positions, to throw with the right speed
+function throwBall(p) {
+  const h = drag.hist, a = h[0], b = h[h.length - 1];
+  let vx = 0, vy = 0;
+  if (a && b && b.t > a.t) { vx = (b.x - a.x) / (b.t - a.t) * 1000; vy = (b.y - a.y) / (b.t - a.t) * 1000; }
+  const sp = Math.hypot(vx, vy), MAX = 330;
+  if (sp > MAX) { vx *= MAX / sp; vy *= MAX / sp; }
+  const it = ITEMS.ball;
+  Object.assign(ball, { free: true, x: it.cx + BALL_R, y: Math.min(it.cy + BALL_R, GROUND - BALL_R), vx, vy, restFor: 0 });
+  it.hidden = true;
+}
+// ---------- the basketball hoop: slides in from the left while the ball is out ----------
+const HOOP = { k: 0, stretch: 0, sv: 0, rimY: 44, boardY0: 26, boardY1: 50, net: 0, lastScore: -1e9, rim0: 4, rim1: 20 };   // rim runs X+4 to X+20
+const hoopX = () => VIS_X0 + Math.round((1 - HOOP.k) * -26);   // 0 = tucked off the left edge
+function ballOut() {
+  // out on the rug or in your hand; as soon as it heads back to the tray, the hoop slides away
+  return ball.free || (pointer.drag && pointer.drag.key === 'ball') || (tray.active && tray.mode === 'drag' && tray.item === 'ball');
+}
+function updateHoop(dt) {
+  HOOP.k += ((ballOut() ? 1 : 0) - HOOP.k) * (1 - Math.exp(-dt / 90));
+  if (Math.abs(HOOP.k - Math.round(HOOP.k)) < 0.01) HOOP.k = Math.round(HOOP.k);
+  HOOP.net = Math.max(0, HOOP.net - dt);
+  // the net: while the ball is in it, it's pushed down round the ball; when the ball drops out it springs back up
+  let push = 0;
+  if (ball.free && HOOP.k > 0.95) {
+    const X = hoopX(), ry = HOOP.rimY;
+    if (ball.x > X + HOOP.rim0 && ball.x < X + HOOP.rim1 && ball.y > ry && ball.y - BALL_R < ry + 8)
+      push = Math.max(0, Math.min(5, ball.y + BALL_R - (ry + 7)));
+  }
+  const s = Math.min(dt, 50) / 1000;
+  if (push > 0 && push > HOOP.stretch) { HOOP.stretch = push; HOOP.sv = 0; }
+  else { HOOP.sv += (-HOOP.stretch * 260 - HOOP.sv * 9) * s; HOOP.stretch = Math.max(-1.5, HOOP.stretch + HOOP.sv * s); }   // springy retract, with a little bounce
+  if (Math.abs(HOOP.stretch) < 0.05 && Math.abs(HOOP.sv) < 0.5) { HOOP.stretch = 0; HOOP.sv = 0; }
+}
+function hoopPhysics(prevY) {
+  if (HOOP.k < 0.95) return;
+  const X = hoopX(), R = BALL_R, ry = HOOP.rimY;
+  // the backboard
+  if (ball.x - R < X + 4 && ball.y > HOOP.boardY0 - R && ball.y < HOOP.boardY1 + R) {
+    ball.x = X + 4 + R; if (ball.vx < 0) { SFX.bounce(Math.abs(ball.vx)); ball.vx = Math.abs(ball.vx) * 0.6; }
+  }
+  // a little help: coming down just above the hoop, the ball drifts toward its middle
+  const cx = X + (HOOP.rim0 + HOOP.rim1) / 2;
+  if (ball.vy > 0 && ball.y > ry - 18 && ball.y < ry && Math.abs(ball.x - cx) < 12) {
+    const s = 1 / 60;
+    ball.vx += (cx - ball.x) * 14 * s; ball.vx *= 0.9;
+  }
+  // the two ends of the rim
+  for (const px of [X + HOOP.rim0, X + HOOP.rim1]) {
+    const dx = ball.x - px, dy = ball.y - ry, d = Math.hypot(dx, dy);
+    if (d < R + 0.5 && d > 0) {
+      const nx = dx / d, ny = dy / d, vn = ball.vx * nx + ball.vy * ny;
+      ball.x = px + nx * (R + 0.5); ball.y = ry + ny * (R + 0.5);
+      if (vn < 0) { ball.vx -= 1.7 * vn * nx; ball.vy -= 1.7 * vn * ny; SFX.bounce(Math.abs(vn)); }
+    }
+  }
+  // through the hoop, going down: a basket!
+  if (prevY < ry && ball.y >= ry && ball.vy > 0 && ball.x > cx - 6 && ball.x < cx + 6 && now - HOOP.lastScore > 800) {
+    HOOP.lastScore = now; HOOP.net = 300; ball.vx *= 0.4;
+    SFX.swish(); scored();
+  }
+}
+function scored() {                                   // he flops into a happy belly rub
+  if (state === 'asleep') { wake(); return; }
+  if (!canInteract()) return;
+  state = 'busy';
+  let n = 0;
+  const wiggle = () => play('tickle', { from: 2, to: 3, onEnd: () => (++n < 5 ? wiggle() : play('tickle', { from: 4, to: 4, onEnd: goIdle })) });
+  play('tickle', { from: 0, to: 1, onEnd: wiggle });
+}
+function drawHoopBack() {
+  if (HOOP.k <= 0) return;
+  const X = hoopX(), P = (c, x, y, w = 1, h = 1) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+  P('#9c8a7a', X - 3, 36, 5, 2);                                       // arm from the wall
+  P('#452828', X + 1, HOOP.boardY0, 3, HOOP.boardY1 - HOOP.boardY0);   // backboard, side on
+  P('#ffffff', X + 2, HOOP.boardY0 + 1, 1, HOOP.boardY1 - HOOP.boardY0 - 2);
+  P('#e94f45', X + 2, HOOP.rimY - 8, 1, 8);                            // the red box on the board
+}
+function drawHoopFront() {
+  if (HOOP.k <= 0) return;
+  const X = hoopX(), ry = HOOP.rimY, P = (c, x, y, w = 1, h = 1) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+  // the net stretches down with the ball and springs back once it drops out (lower rows move most)
+  const rows = [[4, 20], [5, 19], [5, 19], [6, 18], [6, 18], [7, 17], [8, 16]];
+  rows.forEach(([a, b], i) => {
+    const off = Math.round(HOOP.stretch * i / (rows.length - 1));
+    for (let x = X + a; x <= X + b; x++) if ((x + i) % 2 === 0) P('#452828', x, ry + 1 + i + off);   // net in the backboard's outline colour
+  });
+  P('#e94f45', X + 4, ry, 17, 1);                                      // rim
+  P('#b03a2e', X + 4, ry, 1, 1); P('#b03a2e', X + 20, ry, 1, 1);
+}
+
+function ballAt(p) { return ball.free && Math.hypot(p.x - ball.x, p.y - ball.y) < BALL_R + 3; }
+function kickBall() {                                // tap the ball: it pops up and off
+  ball.vy = -150 - Math.random() * 40; ball.vx = (Math.random() < 0.5 ? -1 : 1) * (50 + Math.random() * 60); ball.restFor = 0;
+  SFX.squeaky();
+}
+function updateBall(dt) {
+  updateHoop(dt);
+  if (!ball.free) return;
+  const s = dt / 1000, prevY = ball.y;
+  ball.vy += 420 * s;                                // gravity
+  ball.x += ball.vx * s; ball.y += ball.vy * s;
+  hoopPhysics(prevY);
+  // bounce on the rug
+  if (ball.y + BALL_R >= GROUND) {
+    ball.y = GROUND - BALL_R;
+    if (ball.vy > 30) SFX.bounce(ball.vy);
+    ball.vy = ball.vy > 30 ? -ball.vy * 0.55 : 0;
+    ball.vx *= Math.exp(-1.6 * s);                   // rolling slows it down
+  }
+  // bounce off the edges of what's on screen
+  const L = VIS_X0 + 1 + BALL_R, R = VIS_X1 - 1 - BALL_R;
+  if (ball.x < L) { ball.x = L; ball.vx = Math.abs(ball.vx) * 0.7; SFX.bounce(Math.abs(ball.vx)); }
+  if (ball.x > R) { ball.x = R; ball.vx = -Math.abs(ball.vx) * 0.7; SFX.bounce(Math.abs(ball.vx)); }
+  if (ball.y < 4 + BALL_R) { ball.y = 4 + BALL_R; ball.vy = Math.abs(ball.vy) * 0.6; }
+  ball.roll += ball.vx * s;
+  // resting on the rug for a while: it rolls itself back to the tray
+  const still = ball.y + BALL_R >= GROUND - 0.5 && Math.abs(ball.vx) < 4 && ball.vy === 0;
+  ball.restFor = still ? ball.restFor + dt : 0;
+  if (Math.abs(ball.vx) < 4 && ball.y + BALL_R >= GROUND - 0.5) ball.vx = 0;
+  if (ball.restFor > 3500) {
+    const it = ITEMS.ball;
+    ball.free = false; it.hidden = false;
+    it.cx = Math.round(ball.x - BALL_R); it.cy = Math.round(ball.y - BALL_R); it.fx = it.cx; it.fy = it.cy; it.returning = true;
+    SFX.putBack();
+  }
+}
+// ---------- his eyes follow the ball ----------
+// While the ball is out, the white of each eye sits on a 3-wide, 4-tall grid of spots inside the black and moves
+// to the spot toward the ball. Both eyes always use the same spot. The extra little dot on the rim is left off.
+const EYE_BOXES = [{ x: 20, y: 24, w: 6, h: 5 }, { x: 37, y: 24, w: 6, h: 5 }];   // the black part of each eye
+// ball off to one side: he turns his head toward it, like when he rocks with the teddy (frame 22 = left, 24 = right):
+// ears, stripes, nose and mouth move over one pixel while the outline of his head stays. Those frames have his eyes
+// shut, so his open eyes are put back in, moved over the same pixel. His body is his normal sitting pose.
+const TURN = { left: 22, right: 24, headRows: 35, eyeRows: [24, 31] };
+const EYE_FULL = [{ x: 20, w: 6 }, { x: 37, w: 6 }];             // each whole eye, rows 24-30 (black, sparkle, rim, dot)
+function sideFrame(im, frame, dir) {
+  const cache = im.__side || (im.__side = {});
+  const t = ANIM.teddy.im, key = frame + ',' + dir;
+  if (cache[key] && cache[key].src === t) return cache[key].c;
+  const c = document.createElement('canvas'); c.width = 63; c.height = 64;
+  const g = c.getContext('2d');
+  g.drawImage(t, (dir < 0 ? TURN.left : TURN.right) * 63, 0, 63, 64, 0, 0, 63, 64);
+  const T = g.getImageData(0, 0, 63, 64).data;
+  g.clearRect(0, 0, 63, 64);
+  g.drawImage(im, frame * 63, 0, 63, 64, 0, 0, 63, 64);
+  const out = g.getImageData(0, 0, 63, 64), O = out.data, B = Uint8ClampedArray.from(O);
+  const cp = (dst, x, y, src, sx, sy) => { const i = (y * 63 + x) * 4, j = (sy * 63 + sx) * 4; for (let k = 0; k < 4; k++) dst[i + k] = src[j + k]; };
+  for (let y = 0; y < TURN.headRows; y++) for (let x = 0; x < 63; x++) cp(O, x, y, T, x, y);   // turned head
+  // open eyes back in: wipe the shut-eye strokes and lay his eyes down one pixel over
+  const [y0, y1] = TURN.eyeRows, isK = (x, y) => { const j = (y * 63 + x) * 4; return T[j] === 0 && T[j + 1] === 0 && T[j + 2] === 0 && T[j + 3] === 255; };
+  const mask = new Set();
+  for (let y = y0; y < y1; y++) for (let x = 1; x < 62; x++) if (isK(x, y)) mask.add(x + ',' + y);
+  for (const e of EYE_FULL) for (let y = y0; y < y1; y++) for (let x = e.x; x < e.x + e.w; x++) mask.add((x + dir) + ',' + y);
+  for (const m of mask) { const [x, y] = m.split(',').map(Number); cp(O, x, y, B, x - dir, y); }
+  g.putImageData(out, 0, 0);
+  cache[key] = { c, src: t };
+  return c;
+}
+function trackedFrame(im, frame, look) {
+  const cache = im.__track || (im.__track = {});
+  const t = ANIM.teddy.im, key = frame + ',' + (look.side || 0) + ',' + look.col + ',' + look.row;
+  if (cache[key] && cache[key].src === t) return cache[key].c;
+  const c = document.createElement('canvas'); c.width = 63; c.height = 64;
+  const g = c.getContext('2d');
+  if (look.side) g.drawImage(sideFrame(im, frame, look.side), 0, 0);
+  else g.drawImage(im, frame * 63, 0, 63, 64, 0, 0, 63, 64);
+  const d = g.getImageData(0, 0, 63, 64), p = d.data, sh = look.side || 0;
+  const at = (x, y) => (y * 63 + x) * 4;
+  const isK = (x, y) => { const i = at(x, y); return p[i] === 0 && p[i + 1] === 0 && p[i + 2] === 0 && p[i + 3] === 255; };
+  const isW = (x, y) => { const i = at(x, y); return p[i] === 255 && p[i + 1] === 255 && p[i + 2] === 255 && p[i + 3] === 255; };
+  const set = (x, y, v) => { const i = at(x, y); p[i] = p[i + 1] = p[i + 2] = v; p[i + 3] = 255; };
+  for (const B of EYE_BOXES) {
+    const b = { x: B.x + sh, y: B.y, w: B.w, h: B.h };
+    // the little dot on the rim: fill it with the rim colour beside it
+    for (let y = b.y + b.h; y < b.y + b.h + 2; y++) for (let x = b.x; x < b.x + b.w; x++) {
+      if (!isW(x, y)) continue;
+      const j = !isW(x + 1, y) ? at(x + 1, y) : at(x - 1, y), i = at(x, y);
+      p[i] = p[j]; p[i + 1] = p[j + 1]; p[i + 2] = p[j + 2]; p[i + 3] = p[j + 3];
+    }
+    // the white: its shape, and the spots it can sit on
+    const pupil = new Set(), shine = [];
+    for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) {
+      const w = isW(x, y); if (w || isK(x, y)) pupil.add(x + ',' + y); if (w) shine.push([x, y]);
+    }
+    if (!shine.length) continue;
+    const mx = Math.min(...shine.map(q => q[0])), my = Math.min(...shine.map(q => q[1]));
+    const shape = shine.map(([x, y]) => [x - mx, y - my]);
+    const fits = (x0, y0) => shape.every(([x, y]) => pupil.has((x0 + x) + ',' + (y0 + y)));
+    const rows = [], cols = [];
+    for (let y = b.y; y < b.y + b.h; y++) rows.push(y);
+    for (let x = b.x; x < b.x + b.w; x++) cols.push(x);
+    const okRows = rows.filter(y => cols.some(x => fits(x, y)));                   // 4 rows top to bottom
+    const okCols = cols.filter(x => okRows.every(y => fits(x, y)));                // columns that work on every row
+    const mid = Math.max(0, Math.floor((okCols.length - 3) / 2)), C = okCols.slice(mid, mid + 3), R = okRows.slice(0, 4);
+    // in front of him (middle column) each white stays where it's drawn across, so they're as far apart as when idling
+    const X = look.col === 1 && !look.side ? mx : C[Math.min(look.col, C.length - 1)], Y = R[Math.min(look.row, R.length - 1)];
+    if (X === undefined || Y === undefined) continue;
+    for (const [x, y] of shine) set(x, y, 0);
+    for (const [x, y] of shape) set(X + x, Y + y, 255);
+  }
+  g.putImageData(d, 0, 0);
+  cache[key] = { c, src: t };
+  return c;
+}
+function eyeLook() {
+  if (!ball.free) return null;
+  const vx = ball.x - (HX + 31.5), vy = ball.y - (HY + 26);
+  const col = vx < -8 ? 0 : vx > 8 ? 2 : 1;
+  const row = vy < -20 ? 0 : vy < 0 ? 1 : vy < 20 ? 2 : 3;
+  return { col, row, side: Math.abs(vx) > 24 ? Math.sign(vx) : 0 };   // out past his cheeks he turns his head too
+}
+
+function drawBall() {
+  if (!ball.free) return;
+  const h = GROUND - (ball.y + BALL_R), w = Math.max(3, 7 - Math.round(h / 12));   // shadow shrinks as it goes up
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillRect(Math.round(ball.x - w / 2), GROUND - 1, w, 1);
+  const steps = Math.floor(ball.roll / BALL_R / (2 * Math.PI / BALL_STEPS));   // rolling turns the line round the ball's middle
+  const fr = ((steps % BALL_STEPS) + BALL_STEPS) % BALL_STEPS;
+  const still = Math.abs(ball.vx) < 3 && ball.y + BALL_R >= GROUND - 0.5;
+  ctx.drawImage(still ? BALL_REST : BALL_FR[fr], Math.round(ball.x - BALL_R), Math.round(ball.y - BALL_R));
+}
+
+const TRAY_CLIP = { x0: 29, x1: 104 };               // inside the bench's border
+let trayScroll = 0;
+const trayMax = () => Math.max(0, Math.max(...Object.values(ITEMS).map(it => it.sx + it.w)) + 2 - TRAY_CLIP.x1);
 
 // ---------- sound (all synthesized with Web Audio, no files) ----------
 const SFX = (() => {
@@ -628,6 +962,9 @@ const SFX = (() => {
     pickup: () => squeak(450, 900, 0.05, { vol: 0.25 }),
     pop: (i) => squeak(600 + i * 120, 1100 + i * 160, 0.06, { vol: 0.2, type: 'triangle' }),
     putBack: () => squeak(700, 400, 0.06, { vol: 0.15, at: 0.12 }),
+    bounce: (v) => { const k = Math.min(1, v / 220); squeak(260 + 240 * k, 150, 0.08, { vol: 0.06 + 0.2 * k, type: 'triangle' }); },
+    swish: () => { noise(0.2, { freq: 2600, q: 0.7, vol: 0.12 }); squeak(900, 1400, 0.08, { at: 0.18, vol: 0.18, type: 'triangle' }); squeak(1200, 1800, 0.1, { at: 0.28, vol: 0.18, type: 'triangle' }); },
+    squeaky: () => { squeak(1100, 1500, 0.07, { vol: 0.18, type: 'triangle' }); squeak(1500, 1000, 0.08, { at: 0.08, vol: 0.14, type: 'triangle' }); },
     happy,
   };
 })();
@@ -736,7 +1073,13 @@ function startRub() {
     else endRub();
   } });
 }
-function rubbing() { return pointer.down; }   // keeps going for as long as you hold
+// the brush's bristles (lower middle of it) decide where it's brushing
+function brushTip() {
+  if (!(pointer.down && pointer.drag && pointer.drag.key === 'brush')) return null;
+  const it = ITEMS.brush, p = { x: it.cx + 4, y: it.cy + 7 };
+  return onHamster(p) ? (p.y < MID_Y ? 'head' : 'belly') : null;
+}
+function rubbing() { return brushTip() === rub.zone; }   // keeps going while the brush stays on that spot
 function endRub() {
   if (rub.ending) return;
   rub.ending = true;
@@ -748,19 +1091,22 @@ function endRub() {
   } });
 }
 function updateRub() {
-  // a press that is held (or moves) becomes a pet / tickle
-  if (pointer.down && rub.zone && !rub.started && canInteract() &&
-      (now - pointer.t0 >= TIMING.holdToRub || pointer.moved >= TIMING.tapMove)) startRub();
+  // the brush on his head = pet, on his tummy = tickle (fingers only boop now)
+  const z = brushTip();
+  if (z && !rub.started && canInteract()) { rub.zone = z; rub.anim = z === 'head' ? 'pet' : 'tickle'; startRub(); }
   if (state === 'rub' && rub.started && !rub.ending && player.loop && !rubbing()) endRub();
 }
 
 // ---------- pointer ----------
 const pointer = { down: false, x: 0, y: 0, sx: 0, sy: 0, t0: 0, moved: 0, drag: null };
+const tray = { active: false, sx: 0, sy: 0, start: 0, item: null, mode: null };
+const TRAY_REFILL_MS = 1500;
 function toRoom(e) {
   const r = cv.getBoundingClientRect();
   return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
 }
 function itemAt(p) {
+  if (inZ(TRAY, p) && (p.x < TRAY_CLIP.x0 || p.x >= TRAY_CLIP.x1)) return null;
   for (const [k, it] of Object.entries(ITEMS)) {
     if (it.hidden || it.returning) continue;
     if (p.x >= it.cx - 1 && p.x < it.cx + it.w + 1 && p.y >= it.cy - 1 && p.y < it.cy + it.h + 1) return k;
@@ -774,6 +1120,9 @@ cv.addEventListener('pointerdown', e => {
   SFX.init();
   const p = toRoom(e);
   if (inZ(SOUND_BTN, p)) { SFX.toggleMute(); return; }
+  if (inZ(PAINT_BTN, p) && !adopting) { togglePaint(); return; }
+  if (PAINT.on) { paintDown(p); return; }
+  if (inZ(RESET_BTN, p) && !adopting) { try { SFX.lampClick(true); } catch (e) {} showAdoption(true); return; }
   if (inZ(RADIO, p)) { setRadio(SFX.toggleMusic()); if (state === 'drowsy') goIdle(); return; }
   if (inZ(LAMP, p)) {
     lampOn = !lampOn; SFX.lampClick(lampOn);
@@ -783,13 +1132,19 @@ cv.addEventListener('pointerdown', e => {
   }
   Object.assign(pointer, { down: true, x: p.x, y: p.y, sx: p.x, sy: p.y, t0: now, moved: 0, drag: null });
   rub.zone = null;
+  tray.active = false;
+  drag.hist = [{ x: p.x, y: p.y, t: performance.now() }];
+  if (ballAt(p)) { ball.grabbed = { x: p.x, y: p.y }; return; }
   const k = itemAt(p);
-  if (!k && inZ(TRAY, p)) { refillSpot(p); return; }
+  if (inZ(TRAY, p)) {                      // on the tray: swipe sideways to scroll, drag up to pick a thing up
+    Object.assign(tray, { active: true, sx: p.x, sy: p.y, start: trayScroll, item: k, mode: null });
+    return;
+  }
   if (k) {
     pointer.drag = { key: k, ox: p.x - ITEMS[k].cx, oy: p.y - ITEMS[k].cy };
     SFX.pickup();
   } else if (canInteract()) {
-    if (inZ(ZONE.body, p)) {
+    if (onHamster(p)) {
       rub.zone = p.y < MID_Y ? 'head' : 'belly';
       rub.anim = rub.zone === 'head' ? 'pet' : 'tickle';
     }
@@ -799,15 +1154,41 @@ cv.addEventListener('pointerdown', e => {
 
 cv.addEventListener('pointermove', e => {
   const p = toRoom(e);
+  if (PAINT.drag) { setSlider(PAINT.drag, p); return; }
+  if (PAINT.on) { cv.style.cursor = (inZ(PAINT_BTN, p) || inZ(SOUND_BTN, p) || (PAINT.sel && inZ(PANEL, p)) || partAt(p)) ? 'pointer' : 'default'; return; }
   pointer.moved += Math.hypot(p.x - pointer.x, p.y - pointer.y);
   pointer.x = p.x; pointer.y = p.y;
-  if (pointer.down && pointer.drag) {
+  if (pointer.down && tray.active && !tray.mode) {
+    const dx = p.x - tray.sx, dy = p.y - tray.sy;
+    if (Math.abs(dx) > 2 && Math.abs(dx) >= Math.abs(dy) && trayMax() > 0) tray.mode = 'scroll';
+    else if (tray.item && Math.hypot(dx, dy) > 2) {
+      tray.mode = 'drag';
+      const it = ITEMS[tray.item];
+      pointer.drag = { key: tray.item, ox: tray.sx - it.cx, oy: tray.sy - it.cy };
+      SFX.pickup();
+    }
+  }
+  if (pointer.down) { drag.hist.push({ x: p.x, y: p.y, t: performance.now() }); while (drag.hist.length > 2 && performance.now() - drag.hist[0].t > 90) drag.hist.shift(); }
+  if (pointer.down && ball.grabbed && Math.hypot(p.x - ball.grabbed.x, p.y - ball.grabbed.y) > 2) {   // pick the ball up off the rug
+    const it = ITEMS.ball;
+    ball.free = false; ball.grabbed = null; it.hidden = false;
+    it.cx = Math.round(ball.x - BALL_R); it.cy = Math.round(ball.y - BALL_R);
+    pointer.drag = { key: 'ball', ox: p.x - it.cx, oy: p.y - it.cy }; SFX.pickup();
+  }
+  if (pointer.down && tray.mode === 'scroll') {
+    trayScroll = Math.max(0, Math.min(trayMax(), tray.start - (p.x - tray.sx)));
+  } else if (pointer.down && pointer.drag) {
     const it = ITEMS[pointer.drag.key];
+    const ox = it.cx, oy = it.cy;
     it.cx = Math.round(p.x - pointer.drag.ox); it.cy = Math.round(p.y - pointer.drag.oy);
+    if (it.tool && rub.started && !rub.ending) {           // brushy sound while it moves over him
+      const dtm = Math.max(8, performance.now() - (rub.lastT || 0));
+      SFX.scratch(Math.hypot(it.cx - ox, it.cy - oy) / dtm * 1000); rub.lastT = performance.now();
+    }
   } else if (pointer.down && rub.zone) {
     // scratchy sound while the finger moves during a head pet
     const step = Math.hypot(p.x - rub.last.x, p.y - rub.last.y);
-    if (rub.zone === 'head' && rub.started && inZ(ZONE.body, p)) {
+    if (rub.started && onHamster(p)) {
       const dtm = Math.max(8, performance.now() - (rub.lastT || 0)); SFX.scratch(step / dtm * 1000);
     }
     rub.lastT = performance.now();
@@ -817,17 +1198,33 @@ cv.addEventListener('pointermove', e => {
 });
 
 function endPointer(e) {
+  if (PAINT.drag) { PAINT.drag = null; return; }
   if (!pointer.down) return;
   pointer.down = false;
   SFX.scratchStop();
   const p = toRoom(e);
+  if (tray.active) {
+    const t = { ...tray }; tray.active = false; tray.mode = null; tray.item = null;   // the tray gesture is over
+    if (!t.mode && !t.item) { refillSpot(p); return; }      // tap an empty spot: that thing pops back now
+    if (t.mode !== 'drag') return;
+  }
+  if (ball.grabbed) { ball.grabbed = null; kickBall(); return; }   // a tap on the ball kicks it
+  if (pointer.drag && ITEMS[pointer.drag.key].toy) {       // let go of the ball: it flies off with your swipe
+    const it = ITEMS[pointer.drag.key]; pointer.drag = null;
+    if (inZ(TRAY, p)) { it.returning = true; SFX.putBack(); return; }
+    throwBall(p); return;
+  }
+  if (pointer.drag && ITEMS[pointer.drag.key].tool) {      // the brush always goes back to the tray
+    ITEMS[pointer.drag.key].returning = true; pointer.drag = null;
+    SFX.putBack(); return;
+  }
   if (pointer.drag) {
     const k = pointer.drag.key, it = ITEMS[k];
     pointer.drag = null;
     const center = { x: it.cx + it.w / 2, y: it.cy + it.h / 2 };
-    if (canInteract() && (inZ(ZONE.body, p) || inZ(ZONE.body, center))) {
+    if (canInteract() && (onHamster(p) || onHamster(center, 2))) {
       it.hidden = true; it.cx = it.x; it.cy = it.y;
-      react(k, () => { it.given = true; });   // stays gone from the tray until you tap an empty spot on it
+      react(k, () => { it.given = true; it.refillAt = now + TRAY_REFILL_MS; });   // comes back to the tray by itself a moment later
     } else {
       it.returning = true;
       SFX.putBack();
@@ -836,21 +1233,26 @@ function endPointer(e) {
   }
   const tap = pointer.moved < TIMING.tapMove && now - pointer.t0 < TIMING.holdToRub;
   if (rub.started) { /* rub ends on its own in updateRub */ }
-  else if (state === 'asleep' && inZ(ZONE.body, p)) wake();       // any touch wakes him
+  else if (state === 'asleep' && onHamster(p)) wake();       // any touch wakes him
   else if (tap && canInteract() && rub.zone) react('boop');
   rub.zone = null;
 }
 cv.addEventListener('pointerup', endPointer);
+cv.addEventListener('wheel', e => {                        // mouse wheel / trackpad scrolls the tray too
+  if (!inZ(TRAY, toRoom(e))) return;
+  e.preventDefault();
+  trayScroll = Math.max(0, Math.min(trayMax(), trayScroll + (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / 8));
+}, { passive: false });
 cv.addEventListener('pointercancel', endPointer);
 
 function updateCursor(p) {
   let c = 'default';
   if (pointer.drag) c = 'grabbing';
-  else if (itemAt(p)) c = 'grab';
+  else if (itemAt(p) || ballAt(p)) c = 'grab';
   else if (inZ(TRAY, p) && emptySpotAt(p)) c = 'pointer';
-  else if (inZ(RADIO, p) || inZ(LAMP, p) || inZ(SOUND_BTN, p)) c = 'pointer';
-  else if (state === 'asleep' && inZ(ZONE.body, p)) c = 'pointer';
-  else if (canInteract() && inZ(ZONE.body, p)) c = 'pointer';
+  else if (inZ(RADIO, p) || inZ(LAMP, p) || inZ(SOUND_BTN, p) || inZ(RESET_BTN, p) || inZ(PAINT_BTN, p)) c = 'pointer';
+  else if (state === 'asleep' && onHamster(p)) c = 'pointer';
+  else if (canInteract() && onHamster(p)) c = 'pointer';
   cv.style.cursor = c;
 }
 
@@ -876,6 +1278,17 @@ function refillSpot(p) {
 
 // ---------- items snapping back ----------
 function updateItems(dt) {
+  updateBall(dt);
+  const sc = Math.round(trayScroll);
+  for (const [k, it] of Object.entries(ITEMS)) {
+    it.x = it.sx - sc;
+    if (!it.returning && !(pointer.drag && pointer.drag.key === k)) it.cx = it.x;
+    if (it.given && now >= (it.refillAt || 0)) {           // back in its spot, dropping in from just above
+      it.given = false; it.hidden = false;
+      it.cx = it.x; it.cy = it.y - 4; it.fx = it.cx; it.fy = it.cy; it.returning = true;
+      SFX.pop(1);
+    }
+  }
   for (const it of Object.values(ITEMS)) {
     if (!it.returning) continue;
     const k = 1 - Math.pow(0.0005, dt / 1000);
@@ -910,12 +1323,20 @@ function draw() {
   ctx.drawImage(IM.back, 0, 0);
   ctx.drawImage(IM.radio, radio.frame * A.radio.w, 0, A.radio.w, A.radio.h, RADIO.x0, RADIO.y0, A.radio.w, A.radio.h);
   ctx.drawImage(lampOn ? IM.lampOn : IM.lampOff, LAMP.x0, LAMP.y0);
-  ctx.drawImage(ANIM[player.name].im, player.frame * 63, 0, 63, 64, HX, HY, 63, 64);
+  const look = player.name === 'breathing' ? eyeLook() : null;
+  if (look) ctx.drawImage(trackedFrame(ANIM.breathing.im, player.frame, look), HX, HY);
+  else ctx.drawImage(ANIM[player.name].im, player.frame * 63, 0, 63, 64, HX, HY, 63, 64);
+  drawHoopBack();
+  drawBall();
+  drawHoopFront();
   let dragged = null;
   for (const [k, it] of Object.entries(ITEMS)) {
     if (it.hidden) continue;
     if (pointer.drag && pointer.drag.key === k) { dragged = it; continue; }
+    if (it.returning) { ctx.drawImage(it.im, it.cx, it.cy); continue; }
+    ctx.save(); ctx.beginPath(); ctx.rect(TRAY_CLIP.x0, 0, TRAY_CLIP.x1 - TRAY_CLIP.x0, H); ctx.clip();
     ctx.drawImage(it.im, it.cx, it.cy);
+    ctx.restore();
   }
   if (dragged) ctx.drawImage(dragged.im, dragged.cx, dragged.cy);
   // time-of-day filter over the whole room
@@ -923,6 +1344,25 @@ function draw() {
   drawFilter(tod.now, k);
   drawRadioLight();
   drawSoundButton();   // on top of everything, so it looks the same day and night
+  drawPaintUI();
+  if (!adopting) { drawResetButton(); drawPaintButton(); }
+}
+// pick-a-different-hamster button: same plate as the sound button, with a little go-round arrow
+const RESET_ICON = [
+  '..###.#.',
+  '.#...##.',
+  '#...###.',
+  '#.......',
+  '#......#',
+  '.#....#.',
+  '..####..'];
+function drawResetButton() {
+  const x0 = RESET_BTN.x0, y0 = RESET_BTN.y0, BW = 12, BH = 11;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(x0 + 1, y0 + BH, BW - 2, 1);
+  ctx.fillStyle = '#452828'; ctx.fillRect(x0 + 1, y0, BW - 2, BH); ctx.fillRect(x0, y0 + 1, BW, BH - 2);
+  ctx.fillStyle = '#fff4e1'; ctx.fillRect(x0 + 1, y0 + 1, BW - 2, BH - 2);
+  ctx.fillStyle = '#452828';
+  RESET_ICON.forEach((r, y) => [...r].forEach((ch, x) => { if (ch === '#') ctx.fillRect(x0 + 2 + x, y0 + 2 + y, 1, 1); }));
 }
 
 // sound on/off button: a little rounded plate with a speaker on it,
@@ -1107,8 +1547,322 @@ function frame(t) {
   draw();
   requestAnimationFrame(frame);
 }
-const all = [...Object.values(EXT), ...Object.values(FILT), ...Object.values(CLOUDS), IM.back, ...Object.values(ANIM).map(a => a.im), ...Object.values(ITEMS).map(i => i.im)];
-Promise.all(all.map(i => i.decode())).then(() => { goIdle(); requestAnimationFrame(frame); });
+const all = [...Object.values(EXT), ...Object.values(FILT), ...Object.values(CLOUDS), IM.back, ...Object.values(ANIM).map(a => a.im), ...Object.values(ITEMS).filter(i => !i.tool && !i.toy).map(i => i.im)];
+// ---------- painting the room ----------
+// Walls, dresser and rug are parts of the room picture; the lamp's base and the radio's body are their own pictures.
+// A new colour keeps the shading: each pixel keeps how much lighter or darker it is than the thing's main colour.
+const PAINT_PARTS = {
+  walls:   { base: [255, 252, 225] },
+  dresser: { base: [245, 226, 201] },
+  rug:     { base: [235, 218, 196] },
+  lamp:    { base: [200, 111, 82] },
+  radio:   { base: [108, 175, 185] },
+};
+const PAINT_KEY = 'hamsterRoom.paint';
+const DRESSER = { x0: 31, y0: 53, x1: 102, y1: 109 };
+const WINDOW_TRIM = { x0: 9, y0: 0, x1: 124, y1: 43 };   // the window and its frame; the strip of wall under it (rows 43-48) gets painted with the walls
+const RUG_COLS = ['235,218,196', '224,204,177', '242,228,211', '239,225,206'];
+const LAMP_COLS = ['200,111,82', '158,79,62'];
+const RADIO_COLS = ['108,175,185', '55,94,100', '18,46,50'];
+const PAINT = { ready: false, on: false, sel: null, drag: null, colors: {}, pending: null, orig: {}, mask: null, hsl: {} };
+try { const c = JSON.parse(localStorage.getItem(PAINT_KEY) || '{}'); for (const k in c) if (PAINT_PARTS[k]) PAINT.colors[k] = c[k]; } catch (e) {}
+function imgData(im) {
+  const c = document.createElement('canvas'); c.width = im.naturalWidth || im.width; c.height = im.naturalHeight || im.height;
+  const g = c.getContext('2d'); g.drawImage(im, 0, 0); return g.getImageData(0, 0, c.width, c.height);
+}
+function initPaint() {
+  if (PAINT.ready) return; PAINT.ready = true;
+  PAINT.orig = { back: imgData(IM.back), lampOff: imgData(IM.lampOff), lampOn: imgData(IM.lampOn), radio: imgData(IM.radio) };
+  // which part of the room picture each pixel belongs to: 1 walls, 2 dresser, 3 rug
+  const d = PAINT.orig.back.data, m = PAINT.mask = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4; if (d[i + 3] === 0) continue;
+    const key = d[i] + ',' + d[i + 1] + ',' + d[i + 2], pt = { x, y };
+    if (inZ(DRESSER, pt)) m[y * W + x] = 2;
+    else if (y >= 109 && RUG_COLS.includes(key)) m[y * W + x] = 3;
+    else if (y <= 100 && !inZ(WINDOW_TRIM, pt)) m[y * W + x] = 1;
+  }
+  applyPaint(PAINT.colors);
+}
+function tintPx(p, i, base, col) {
+  const lum = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
+  const lb = lum(...base), k = lum(p[i], p[i + 1], p[i + 2]) / lb;
+  for (let c = 0; c < 3; c++) {
+    const v = k <= 1 ? col[c] * k : col[c] + (255 - col[c]) * Math.min(1, (k - 1) / Math.max(0.05, (255 - lb) / lb));
+    p[i + c] = Math.max(0, Math.min(255, Math.round(v)));
+  }
+}
+function paintedCanvas(src, test) {
+  const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+  const out = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), p = out.data;
+  for (let i = 0, n = 0; i < p.length; i += 4, n++) { if (p[i + 3] === 0) continue; const t = test(n, p, i); if (t) tintPx(p, i, t.base, t.col); }
+  c.getContext('2d').putImageData(out, 0, 0); return c;
+}
+function applyPaint(cols) {
+  if (!PAINT.ready) return;
+  const part = k => cols[k] ? { base: PAINT_PARTS[k].base, col: cols[k] } : null;
+  const roomParts = [null, part('walls'), part('dresser'), part('rug')];
+  IM.back = paintedCanvas(PAINT.orig.back, n => roomParts[PAINT.mask[n]]);
+  const lamp = part('lamp'), radio = part('radio');
+  const byCol = (list, t) => (n, p, i) => (t && list.includes(p[i] + ',' + p[i + 1] + ',' + p[i + 2]) ? t : null);
+  IM.lampOff = paintedCanvas(PAINT.orig.lampOff, byCol(LAMP_COLS, lamp));
+  IM.lampOn = paintedCanvas(PAINT.orig.lampOn, byCol(LAMP_COLS, lamp));
+  IM.radio = paintedCanvas(PAINT.orig.radio, byCol(RADIO_COLS, radio));
+}
+// paint mode: tap a thing to pick it, slide R G B, tick to keep it; the paint button again cancels
+const PANEL = { x0: 27, y0: 134, x1: 107, y1: 171 };
+// two sliders: the colour (a rainbow) and how light or dark it is
+const SLIDERS = [{ ch: 'h', x0: 31, w: 52, y: 144 }, { ch: 'l', x0: 31, w: 52, y: 157 }];
+const PAINT_SAT = 0.55, L_MIN = 0.08, L_MAX = 0.95;
+function hslToRgb(h, s, l) {
+  const a = s * Math.min(l, 1 - l), f = n => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return [f(0), f(8), f(4)].map(v => Math.round(v * 255));
+}
+function rgbToHsl([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: (h * 60 + 360) % 360, l };
+}
+const CHECK_BTN = { x0: 89, y0: 147, x1: 101, y1: 158 };
+function togglePaint() {
+  try { SFX.lampClick(true); } catch (e) {}
+  if (PAINT.on) { PAINT.on = false; PAINT.sel = null; PAINT.drag = null; applyPaint(PAINT.colors); return; }   // cancel
+  PAINT.on = true; PAINT.sel = null; PAINT.pending = JSON.parse(JSON.stringify(PAINT.colors)); PAINT.hsl = {};
+  pointer.drag = null; tray.active = false;
+}
+function partAt(p) {
+  if (inZ(LAMP, p)) return 'lamp';
+  if (inZ(RADIO, p)) return 'radio';
+  const x = Math.floor(p.x), y = Math.floor(p.y);
+  if (x < 0 || y < 0 || x >= W || y >= H) return null;
+  return [null, 'walls', 'dresser', 'rug'][PAINT.mask[y * W + x]];
+}
+function selHsl() {
+  const k = PAINT.sel;
+  return PAINT.hsl[k] || (PAINT.hsl[k] = rgbToHsl(PAINT.pending[k] || PAINT_PARTS[k].base));
+}
+function setSlider(sl, p) {
+  const t = Math.max(0, Math.min(1, (p.x - sl.x0) / (sl.w - 1))), hsl = selHsl();
+  if (sl.ch === 'h') hsl.h = t * 360; else hsl.l = L_MIN + t * (L_MAX - L_MIN);
+  PAINT.pending[PAINT.sel] = hslToRgb(hsl.h, PAINT_SAT, hsl.l);
+  applyPaint(PAINT.pending);
+}
+function paintDown(p) {
+  if (PAINT.sel && inZ(PANEL, p)) {
+    if (inZ(CHECK_BTN, p)) {                         // keep it
+      PAINT.colors = PAINT.pending; PAINT.on = false; PAINT.sel = null;
+      try { localStorage.setItem(PAINT_KEY, JSON.stringify(PAINT.colors)); } catch (e) {}
+      applyPaint(PAINT.colors); SFX.pop(2); return;
+    }
+    const sl = SLIDERS.find(sl => Math.abs(p.y - (sl.y + 1)) <= 5 && p.x >= sl.x0 - 3 && p.x <= sl.x0 + sl.w + 2);
+    if (sl) { PAINT.drag = sl; setSlider(sl, p); }
+    return;
+  }
+  const part = partAt(p);
+  if (part) { PAINT.sel = part; SFX.pickup(); }
+}
+function drawPaintUI() {
+  if (!PAINT.on) return;
+  const C = SHOP_C, P = (c, x, y, w = 1, h = 1) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+  if (!PAINT.sel) {                                  // little sign: what to do
+    P(C.woodL, 29, 17, 75, 13);
+    P(C.line, 29, 16, 75, 1); P(C.line, 29, 30, 75, 1); P(C.line, 28, 17, 1, 13); P(C.line, 104, 17, 1, 13);
+    P(C.cream, 29, 17, 75, 1); P(C.woodD, 29, 29, 75, 1);
+    shopText(ctx, 'TAP TO PAINT', 66.5, 20, C.dark);
+    return;
+  }
+  // panel: same plate as the buttons
+  const { x0, y0, x1, y1 } = PANEL;
+  P('rgba(0,0,0,0.3)', x0 + 1, y1, x1 - x0 - 2, 1);
+  P('#452828', x0 + 1, y0, x1 - x0 - 2, y1 - y0); P('#452828', x0, y0 + 1, x1 - x0, y1 - y0 - 2);
+  P('#fff4e1', x0 + 1, y0 + 1, x1 - x0 - 2, y1 - y0 - 2);
+  const hsl = selHsl();
+  for (const sl of SLIDERS) {
+    P('#452828', sl.x0 - 1, sl.y - 1, sl.w + 2, 5);                    // track: the rainbow, or dark to light
+    for (let i = 0; i < sl.w; i++) {
+      const t = i / (sl.w - 1);
+      const c = sl.ch === 'h' ? hslToRgb(t * 360, PAINT_SAT, 0.6) : hslToRgb(hsl.h, PAINT_SAT, L_MIN + t * (L_MAX - L_MIN));
+      P(`rgb(${c[0]},${c[1]},${c[2]})`, sl.x0 + i, sl.y, 1, 3);
+    }
+    const t = sl.ch === 'h' ? hsl.h / 360 : (hsl.l - L_MIN) / (L_MAX - L_MIN);
+    const kx = sl.x0 + Math.round(Math.max(0, Math.min(1, t)) * (sl.w - 1));   // knob
+    P('#452828', kx - 1, sl.y - 2, 3, 7); P('#fff4e1', kx, sl.y - 1, 1, 5);
+  }
+  // tick button
+  const b = CHECK_BTN, BW = 12, BH = 11;
+  P('rgba(0,0,0,0.3)', b.x0 + 1, b.y0 + BH, BW - 2, 1);
+  P('#452828', b.x0 + 1, b.y0, BW - 2, BH); P('#452828', b.x0, b.y0 + 1, BW, BH - 2);
+  P('#c8f5b4', b.x0 + 1, b.y0 + 1, BW - 2, BH - 2);
+  ['.......#', '......##', '#....##.', '##..##..', '.####...', '..##....', '........'].forEach((r, y) =>
+    [...r].forEach((ch, x) => { if (ch === '#') P('#2f6b2a', b.x0 + 2 + x, b.y0 + 2 + y); }));
+}
+const PAINT_ICON = { 'w': '#b96f22', 'g': '#9c8a7a', 'r': '#e94f45' };
+const PAINT_ICON_PX = [          // the paintbrush, bristles up: red bristles, metal band, wooden handle
+  '..rrrr..',
+  '..rrrr..',
+  '..rrrr..',
+  '..gggg..',
+  '...ww...',
+  '...ww...',
+  '...ww...'];
+function drawPaintButton() {
+  const x0 = PAINT_BTN.x0, y0 = PAINT_BTN.y0 + (PAINT.on ? 1 : 0), BW = 12, BH = 11;
+  if (!PAINT.on) { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(x0 + 1, y0 + BH, BW - 2, 1); }
+  ctx.fillStyle = '#452828'; ctx.fillRect(x0 + 1, y0, BW - 2, BH); ctx.fillRect(x0, y0 + 1, BW, BH - 2);
+  ctx.fillStyle = PAINT.on ? '#c8f5b4' : '#fff4e1'; ctx.fillRect(x0 + 1, y0 + 1, BW - 2, BH - 2);
+  PAINT_ICON_PX.forEach((r, y) => [...r].forEach((ch, x) => { if (PAINT_ICON[ch]) { ctx.fillStyle = PAINT_ICON[ch]; ctx.fillRect(x0 + 2 + x, y0 + 2 + y, 1, 1); } }));
+}
+
+function startRoom() { initPaint(); lastActive = now; goIdle(); requestAnimationFrame(frame); }
+Promise.all(all.map(i => i.decode())).then(() => {
+  const coat = savedCoat();
+  if (coat && location.hash !== '#adopt') { applyCoat(coat); startRoom(); } else { startRoom(); showAdoption(); }
+});
+
+// ---------- adoption screen: a little pet shop, shown the first time (or with #adopt in the address) ----------
+// Drawn at the room's own size (133x176 art pixels) and scaled exactly like the room, so every pixel matches.
+const SHOP_C = { wall: '#fffce1', wall2: '#f5e2c9', line: '#9e8062', wood: '#e0ccb1', woodL: '#ebdac4', woodD: '#cdb18a',
+  woodDD: '#b89a74', dark: '#452828', cream: '#fff4e1', glass: '#f4f7f0', seed: '#e9b657', seedD: '#b96f22', red: '#e94f45',
+  green: '#638b2e', greenD: '#4f842f', pink: '#ffb7b7', teal: '#8fbcc4', tealD: '#5f8f99', sack: '#e7c39e', pot: '#d98b62', white: '#ffffff' };
+const FONT = {
+  A: ['.###.', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  D: ['####.', '#...#', '#...#', '#...#', '#...#', '#...#', '####.'],
+  O: ['.###.', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  P: ['####.', '#...#', '#...#', '####.', '#....', '#....', '#....'],
+  T: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
+  Y: ['#...#', '#...#', '.#.#.', '..#..', '..#..', '..#..', '..#..'],
+  U: ['#...#', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  R: ['####.', '#...#', '#...#', '####.', '#.#..', '#..#.', '#...#'],
+  H: ['#...#', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  M: ['#...#', '##.##', '#.#.#', '#.#.#', '#...#', '#...#', '#...#'],
+  S: ['.####', '#....', '#....', '.###.', '....#', '....#', '####.'],
+  E: ['#####', '#....', '#....', '####.', '#....', '#....', '#####'],
+  I: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '#####'],
+  N: ['#...#', '##..#', '#.#.#', '#.#.#', '#..##', '#...#', '#...#'],
+};
+function shopText(g, str, cx, y, col) {
+  const w = [...str].reduce((s, ch) => s + (ch === ' ' ? 3 : 5), 0) + str.length - 1;
+  let x = Math.round(cx - w / 2);
+  g.fillStyle = col;
+  for (const ch of str) {
+    if (ch === ' ') { x += 4; continue; }
+    FONT[ch].forEach((r, yy) => [...r].forEach((c, xx) => { if (c === '#') g.fillRect(x + xx, y + yy, 1, 1); }));
+    x += 6;
+  }
+}
+function drawSign(g) {                               // the hanging wooden sign with the title
+  const C = SHOP_C, P = (c, x, y, w = 1, h = 1) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+  P(C.woodL, 29, 6, 75, 27);
+  P(C.line, 29, 5, 75, 1); P(C.line, 29, 33, 75, 1); P(C.line, 28, 6, 1, 27); P(C.line, 104, 6, 1, 27);
+  P(C.cream, 29, 6, 75, 1); P(C.woodD, 29, 32, 75, 1);
+  shopText(g, 'ADOPT YOUR', 66.5, 9, C.dark);
+  shopText(g, 'HAMSTER', 66.5, 19, C.dark);
+}
+// arrow buttons look exactly like the sound button
+const ARROW_R = ['#...', '##..', '###.', '####', '###.', '##..', '#...'];
+const LEFT_BTN = { x0: 26, y0: 98, x1: 38, y1: 109 }, RIGHT_BTN = { x0: 95, y0: 98, x1: 107, y1: 109 };
+function drawArrowBtn(g, b, left, pressed) {
+  const x0 = b.x0, y0 = b.y0 + (pressed ? 1 : 0), W = 12, H = 11;
+  if (!pressed) { g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(x0 + 1, y0 + H, W - 2, 1); }
+  g.fillStyle = '#452828'; g.fillRect(x0 + 1, y0, W - 2, H); g.fillRect(x0, y0 + 1, W, H - 2);
+  g.fillStyle = '#fff4e1'; g.fillRect(x0 + 1, y0 + 1, W - 2, H - 2);
+  g.fillStyle = '#452828';
+  ARROW_R.forEach((r, y) => [...r].forEach((c, x) => { if (c === '#') g.fillRect(x0 + (left ? 7 - x : 4 + x), y0 + 2 + y, 1, 1); }));
+}
+
+// coats are recoloured once and kept, so flipping between them is instant
+const COAT_CACHE = {};
+function useCoat(coat) {
+  for (const [k, a] of Object.entries(ANIM)) {
+    if (!a.orig) a.orig = a.im;
+    const c = (COAT_CACHE[coat] = COAT_CACHE[coat] || {});
+    a.im = coat === 'ginger' ? a.orig : (c[k] = c[k] || recolor(a.orig, coat));
+  }
+}
+
+// The room runs as normal underneath; a see-through layer on top holds the sign, the arrows and the dots
+// and catches taps, so the room can't be played with until he's adopted.
+let adopting = false;
+function showAdoption(reopen = false) {
+  const keys = Object.keys(COATS);
+  const ac = document.createElement('canvas');
+  ac.id = 'adopt'; ac.width = W; ac.height = H; ac.setAttribute('aria-label', 'Adopt your hamster');
+  document.body.append(ac);
+  const g = ac.getContext('2d');
+  const sync = () => { const o = ac.style.opacity, t = ac.style.transition; ac.style.cssText = cv.style.cssText; ac.style.opacity = o; ac.style.transition = t; };
+  sync(); addEventListener('resize', sync); addEventListener('orientationchange', () => setTimeout(sync, 250));
+
+  let sel = Math.max(0, keys.indexOf(savedCoat())), pressed = null, pressT = 0, done = false, running = true;
+  useCoat(keys[sel]);
+  adopting = true;
+  const go = dir => {
+    if (done) return;
+    sel = (sel + dir + keys.length) % keys.length;
+    useCoat(keys[sel]);
+    try { SFX.lampClick(true); } catch (e) {}
+  };
+  const adopt = () => {
+    if (done) return; done = true;
+    const key = keys[sel];
+    saveCoat(key);
+    if (location.hash === '#adopt') history.replaceState(null, '', location.pathname + location.search);
+    if (state === 'idle' || state === 'drowsy') {   // a happy double squish (from the tummy tickle), not the grumpy boop
+      state = 'busy';
+      play('tickle', { from: 0, to: 3, onEnd: () => play('tickle', { from: 2, to: 4, onEnd: goIdle }) });
+    }
+    try { setTimeout(() => SFX.onEnd('teddy'), 350); } catch (e) {}
+    adopting = false;                      // the sign and arrows go away: he's home
+    running = false; removeEventListener('resize', sync); ac.remove();
+  };
+  const toArt = e => { const r = ac.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; };
+  const onHam = p => onHamster(p);
+  let downAt = null;
+  ac.addEventListener('pointerdown', e => {
+    e.preventDefault(); ac.setPointerCapture(e.pointerId);
+    const p = toArt(e); downAt = p;
+    if (inZ(LEFT_BTN, p)) { pressed = 'L'; pressT = 120; go(-1); downAt = null; }
+    else if (inZ(RIGHT_BTN, p)) { pressed = 'R'; pressT = 120; go(1); downAt = null; }
+    else if (inZ(SOUND_BTN, p)) { SFX.toggleMute(); downAt = null; }
+  });
+  ac.addEventListener('pointerup', e => {
+    if (!downAt) return;
+    const p = toArt(e), dx = p.x - downAt.x;
+    if (Math.abs(dx) > 12) go(dx < 0 ? 1 : -1);          // swipe to browse
+    else if (onHam(downAt) && onHam(p)) adopt();          // tap him to adopt
+    downAt = null;
+  });
+  ac.addEventListener('pointermove', e => { const p = toArt(e); ac.style.cursor = (inZ(LEFT_BTN, p) || inZ(RIGHT_BTN, p) || inZ(SOUND_BTN, p) || onHam(p)) ? 'pointer' : 'default'; });
+  const onKey = e => {
+    if (done) return;
+    if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1);
+    else if (e.key === 'Enter' || e.key === ' ') adopt();
+  };
+  addEventListener('keydown', onKey);
+
+  let last = performance.now();
+  (function loop(t) {
+    if (!running) { removeEventListener('keydown', onKey); return; }
+    const dt = Math.min(100, t - last); last = t;
+    pressT = Math.max(0, pressT - dt); if (!pressT) pressed = null;
+    if (!done && (state === 'idle' || state === 'drowsy')) lastActive = now;   // he stays awake while you choose
+    g.clearRect(0, 0, W, H);
+    drawSign(g);
+    drawArrowBtn(g, LEFT_BTN, true, pressed === 'L');
+    drawArrowBtn(g, RIGHT_BTN, false, pressed === 'R');
+    keys.forEach((k, i) => { g.fillStyle = i === sel ? '#452828' : '#cdb18a'; g.fillRect(61 + i * 5, 28, 2, 2); });
+    // the sound button stays on top of the sign (on narrow phones they overlap)
+    { const x0 = SOUND_BTN.x0, y0 = SOUND_BTN.y0, BW = 12, BH = 11, off = SFX.muted;
+      g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(x0 + 1, y0 + BH, BW - 2, 1);
+      g.fillStyle = '#452828'; g.fillRect(x0 + 1, y0, BW - 2, BH); g.fillRect(x0, y0 + 1, BW, BH - 2);
+      g.fillStyle = off ? '#e3d6c4' : '#fff4e1'; g.fillRect(x0 + 1, y0 + 1, BW - 2, BH - 2);
+      g.fillStyle = off ? '#9c8a7a' : '#452828';
+      (off ? SPK_OFF : SPK_ON).forEach((r, y) => [...r].forEach((ch, x) => { if (ch === '#') g.fillRect(x0 + 2 + x, y0 + 2 + y, 1, 1); })); }
+    requestAnimationFrame(loop);
+  })(last);
+}
+
 </script>
 </body>
 </html>
