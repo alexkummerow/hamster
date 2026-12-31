@@ -1591,23 +1591,24 @@ function initPaint() {
   }
   applyPaint(PAINT.colors);
 }
-function tintPx(p, i, base, col) {
+function tintPx(p, i, base, col, flat) {
   const lum = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
   const lb = lum(...base), k = lum(p[i], p[i + 1], p[i + 2]) / lb;
   for (let c = 0; c < 3; c++) {
-    const v = k <= 1 ? col[c] * k : col[c] + (255 - col[c]) * Math.min(1, (k - 1) / Math.max(0.05, (255 - lb) / lb));
+    // flat: anything lighter than the main colour (a highlight) just becomes the main colour
+    const v = k <= 1 ? col[c] * k : flat ? col[c] : col[c] + (255 - col[c]) * Math.min(1, (k - 1) / Math.max(0.05, (255 - lb) / lb));
     p[i + c] = Math.max(0, Math.min(255, Math.round(v)));
   }
 }
 function paintedCanvas(src, test) {
   const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
   const out = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), p = out.data;
-  for (let i = 0, n = 0; i < p.length; i += 4, n++) { if (p[i + 3] === 0) continue; const t = test(n, p, i); if (t) tintPx(p, i, t.base, t.col); }
+  for (let i = 0, n = 0; i < p.length; i += 4, n++) { if (p[i + 3] === 0) continue; const t = test(n, p, i); if (t) tintPx(p, i, t.base, t.col, t.flat); }
   c.getContext('2d').putImageData(out, 0, 0); return c;
 }
 function applyPaint(cols) {
   if (!PAINT.ready) return;
-  const part = k => cols[k] ? { base: PAINT_PARTS[k].base, col: cols[k] } : null;
+  const part = k => cols[k] ? { base: PAINT_PARTS[k].base, col: cols[k], flat: k === 'walls' } : null;   // the walls lose their highlights
   const roomParts = [null, part('walls'), part('dresser'), part('rug')];
   IM.back = paintedCanvas(PAINT.orig.back, n => roomParts[PAINT.mask[n]]);
   const lamp = part('lamp'), radio = part('radio');
