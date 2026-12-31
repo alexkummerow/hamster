@@ -5,8 +5,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#2b2420">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Hamster Room</title>
-<meta name="claude:search" content="A cozy pixel-art virtual pet game: a hamster you adopt (ginger, cocoa or silver) sits on a rug in a sunny room with a window, dresser, radio and lamp. Boop his nose, brush his head or belly with a little brush, shoot a basketball at a hoop that slides in, paint the walls, dresser, lamp, radio and rug with colour sliders, scroll the tray, and drag snacks and a teddy from a tray to him. He yawns and naps when left alone, and the radio plays a gentle song and he dances to its beat, which he picks up by listening; Tamagotchi-style toy with sound effects and gentle outdoor sounds by day, crickets at night.">
+<title>Hamster Me</title>
+<meta name="claude:search" content="Hamster Me: a cozy pixel-art virtual pet game: a hamster you adopt (ginger, cocoa, silver, golden, charcoal or snow) sits on a rug in a sunny room with a window, dresser, radio and lamp. Boop his nose, brush his head or belly with a little brush, shoot a basketball at a hoop that slides in, paint the walls, dresser, lamp, radio and rug with colour sliders, scroll the tray, and drag snacks and a teddy from a tray to him. He yawns and naps when left alone, and the radio plays a gentle song and he dances to its beat, which he picks up by listening; Tamagotchi-style toy with sound effects and gentle outdoor sounds by day, crickets at night.">
 <style>
   html, body { margin: 0; height: 100%; background: #2b2420; overflow: hidden; position: fixed; inset: 0; }
   body { display: flex; align-items: center; justify-content: center; touch-action: none;
@@ -120,6 +120,9 @@ const COATS = {
   ginger: { fur: [[240, 140, 61], [170, 86, 18]] },   // the original
   cocoa:  { fur: [[158, 100, 68], [101, 60, 40]] },
   silver: { fur: [[178, 172, 170], [114, 108, 110]] },
+  golden: { fur: [[236, 186, 98], [196, 136, 52]] },
+  charcoal: { fur: [[96, 90, 96], [58, 54, 60]] },
+  snow: { fur: [[232, 226, 222], [186, 178, 176]] },
 };
 const COAT_KEY = 'hamsterRoom.coat.v10';
 function savedCoat() { try { const c = localStorage.getItem(COAT_KEY); return COATS[c] ? c : null; } catch (e) { return null; } }
@@ -1119,7 +1122,6 @@ cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId);
   SFX.init();
   const p = toRoom(e);
-  if (inZ(SOUND_BTN, p)) { SFX.toggleMute(); return; }
   if (inZ(PAINT_BTN, p) && !adopting) { togglePaint(); return; }
   if (PAINT.on) { paintDown(p); return; }
   if (inZ(RESET_BTN, p) && !adopting) { try { SFX.lampClick(true); } catch (e) {} showAdoption(true); return; }
@@ -1155,7 +1157,7 @@ cv.addEventListener('pointerdown', e => {
 cv.addEventListener('pointermove', e => {
   const p = toRoom(e);
   if (PAINT.drag) { setSlider(PAINT.drag, p); return; }
-  if (PAINT.on) { cv.style.cursor = (inZ(PAINT_BTN, p) || inZ(SOUND_BTN, p) || (PAINT.sel && inZ(PANEL, p)) || partAt(p)) ? 'pointer' : 'default'; return; }
+  if (PAINT.on) { cv.style.cursor = (inZ(PAINT_BTN, p) || (PAINT.sel && inZ(PANEL, p)) || partAt(p)) ? 'pointer' : 'default'; return; }
   pointer.moved += Math.hypot(p.x - pointer.x, p.y - pointer.y);
   pointer.x = p.x; pointer.y = p.y;
   if (pointer.down && tray.active && !tray.mode) {
@@ -1250,7 +1252,7 @@ function updateCursor(p) {
   if (pointer.drag) c = 'grabbing';
   else if (itemAt(p) || ballAt(p)) c = 'grab';
   else if (inZ(TRAY, p) && emptySpotAt(p)) c = 'pointer';
-  else if (inZ(RADIO, p) || inZ(LAMP, p) || inZ(SOUND_BTN, p) || inZ(RESET_BTN, p) || inZ(PAINT_BTN, p)) c = 'pointer';
+  else if (inZ(RADIO, p) || inZ(LAMP, p) || inZ(RESET_BTN, p) || inZ(PAINT_BTN, p)) c = 'pointer';
   else if (state === 'asleep' && onHamster(p)) c = 'pointer';
   else if (canInteract() && onHamster(p)) c = 'pointer';
   cv.style.cursor = c;
@@ -1343,7 +1345,6 @@ function draw() {
   if (k < 1) drawFilter(tod.prev, 1 - k);
   drawFilter(tod.now, k);
   drawRadioLight();
-  drawSoundButton();   // on top of everything, so it looks the same day and night
   drawPaintUI();
   if (!adopting) { drawResetButton(); drawPaintButton(); }
 }
@@ -1824,7 +1825,6 @@ function showAdoption(reopen = false) {
     const p = toArt(e); downAt = p;
     if (inZ(LEFT_BTN, p)) { pressed = 'L'; pressT = 120; go(-1); downAt = null; }
     else if (inZ(RIGHT_BTN, p)) { pressed = 'R'; pressT = 120; go(1); downAt = null; }
-    else if (inZ(SOUND_BTN, p)) { SFX.toggleMute(); downAt = null; }
   });
   ac.addEventListener('pointerup', e => {
     if (!downAt) return;
@@ -1833,7 +1833,7 @@ function showAdoption(reopen = false) {
     else if (onHam(downAt) && onHam(p)) adopt();          // tap him to adopt
     downAt = null;
   });
-  ac.addEventListener('pointermove', e => { const p = toArt(e); ac.style.cursor = (inZ(LEFT_BTN, p) || inZ(RIGHT_BTN, p) || inZ(SOUND_BTN, p) || onHam(p)) ? 'pointer' : 'default'; });
+  ac.addEventListener('pointermove', e => { const p = toArt(e); ac.style.cursor = (inZ(LEFT_BTN, p) || inZ(RIGHT_BTN, p) || onHam(p)) ? 'pointer' : 'default'; });
   const onKey = e => {
     if (done) return;
     if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1);
@@ -1851,14 +1851,8 @@ function showAdoption(reopen = false) {
     drawSign(g);
     drawArrowBtn(g, LEFT_BTN, true, pressed === 'L');
     drawArrowBtn(g, RIGHT_BTN, false, pressed === 'R');
-    keys.forEach((k, i) => { g.fillStyle = i === sel ? '#452828' : '#cdb18a'; g.fillRect(61 + i * 5, 28, 2, 2); });
-    // the sound button stays on top of the sign (on narrow phones they overlap)
-    { const x0 = SOUND_BTN.x0, y0 = SOUND_BTN.y0, BW = 12, BH = 11, off = SFX.muted;
-      g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(x0 + 1, y0 + BH, BW - 2, 1);
-      g.fillStyle = '#452828'; g.fillRect(x0 + 1, y0, BW - 2, BH); g.fillRect(x0, y0 + 1, BW, BH - 2);
-      g.fillStyle = off ? '#e3d6c4' : '#fff4e1'; g.fillRect(x0 + 1, y0 + 1, BW - 2, BH - 2);
-      g.fillStyle = off ? '#9c8a7a' : '#452828';
-      (off ? SPK_OFF : SPK_ON).forEach((r, y) => [...r].forEach((ch, x) => { if (ch === '#') g.fillRect(x0 + 2 + x, y0 + 2 + y, 1, 1); })); }
+    const dx0 = Math.round(66.5 - (keys.length * 5 - 3) / 2);          // dots centred on the sign, one per coat
+    keys.forEach((k, i) => { g.fillStyle = i === sel ? '#452828' : '#cdb18a'; g.fillRect(dx0 + i * 5, 28, 2, 2); });
     requestAnimationFrame(loop);
   })(last);
 }
