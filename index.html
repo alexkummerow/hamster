@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#2b2420">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Hamster Me</title>
-<meta name="claude:search" content="Hamster Me: a cozy pixel-art virtual pet game: a hamster you adopt (ginger, cocoa, silver, golden, charcoal or snow) sits on a rug in a sunny room with a window, dresser, radio and lamp. Boop his nose, brush his head or belly with a little brush, shoot a basketball at a hoop that slides in, paint the walls, dresser, lamp, radio and rug with colour sliders, scroll the tray, and drag snacks and a teddy from a tray to him. He yawns and naps when left alone, and the radio plays an upbeat song and he dances to its beat at 108 beats a minute; Tamagotchi-style toy with sound effects and gentle outdoor sounds by day, crickets at night.">
+<meta name="claude:search" content="Hamster Me: a cozy pixel-art virtual pet game: a hamster you adopt (ginger, cocoa, silver, golden, charcoal or snow) sits on a rug in a sunny room with a window, dresser, radio and lamp. Boop his nose, brush his head or belly with a little brush, shoot a basketball at a hoop that slides in, paint the walls, floor, dresser, lamp, radio and rug with colour sliders, scroll the tray, and drag snacks and a teddy from a tray to him. He yawns and naps when left alone, and the radio plays an upbeat song and he dances to its beat at 108 beats a minute; Tamagotchi-style toy with sound effects and gentle outdoor sounds by day, crickets at night.">
 <style>
   html, body { margin: 0; height: 100%; background: #2b2420; overflow: hidden; position: fixed; inset: 0; }
   body { display: flex; align-items: center; justify-content: center; touch-action: none;
@@ -1564,6 +1564,7 @@ const PAINT_PARTS = {
   rug:     { base: [235, 218, 196] },
   lamp:    { base: [200, 111, 82] },
   radio:   { base: [108, 175, 185] },
+  floor:   { base: [216, 195, 165] },
 };
 const PAINT_KEY = 'hamsterRoom.paint';
 const DRESSER = { x0: 31, y0: 53, x1: 102, y1: 109 };
@@ -1580,7 +1581,7 @@ function imgData(im) {
 function initPaint() {
   if (PAINT.ready) return; PAINT.ready = true;
   PAINT.orig = { back: imgData(IM.back), lampOff: imgData(IM.lampOff), lampOn: imgData(IM.lampOn), radio: imgData(IM.radio) };
-  // which part of the room picture each pixel belongs to: 1 walls, 2 dresser, 3 rug
+  // which part of the room picture each pixel belongs to: 1 walls, 2 dresser, 3 rug, 4 floor
   const d = PAINT.orig.back.data, m = PAINT.mask = new Uint8Array(W * H);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = (y * W + x) * 4; if (d[i + 3] === 0) continue;
@@ -1588,6 +1589,7 @@ function initPaint() {
     if (inZ(DRESSER, pt)) m[y * W + x] = 2;
     else if (y >= 109 && RUG_COLS.includes(key)) m[y * W + x] = 3;
     else if (y <= 100 && !inZ(WINDOW_TRIM, pt)) m[y * W + x] = 1;
+    else if (y > 100 && !inZ(TRAY, pt)) m[y * W + x] = 4;         // the wooden floor (not the tray bench)
   }
   applyPaint(PAINT.colors);
 }
@@ -1595,8 +1597,9 @@ function tintPx(p, i, base, col, flat) {
   const lum = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
   const lb = lum(...base), k = lum(p[i], p[i + 1], p[i + 2]) / lb;
   for (let c = 0; c < 3; c++) {
-    // flat: anything lighter than the main colour (a highlight) just becomes the main colour
-    const v = k <= 1 ? col[c] * k : flat ? col[c] : col[c] + (255 - col[c]) * Math.min(1, (k - 1) / Math.max(0.05, (255 - lb) / lb));
+    // flat: anything lighter than the main colour (a highlight) just becomes the main colour;
+    // otherwise highlights are a lighter shade of the new colour (same hue), not a fade to white
+    const v = flat ? col[c] * Math.min(1, k) : col[c] * k;
     p[i + c] = Math.max(0, Math.min(255, Math.round(v)));
   }
 }
@@ -1609,7 +1612,7 @@ function paintedCanvas(src, test) {
 function applyPaint(cols) {
   if (!PAINT.ready) return;
   const part = k => cols[k] ? { base: PAINT_PARTS[k].base, col: cols[k], flat: k === 'walls' } : null;   // the walls lose their highlights
-  const roomParts = [null, part('walls'), part('dresser'), part('rug')];
+  const roomParts = [null, part('walls'), part('dresser'), part('rug'), part('floor')];
   IM.back = paintedCanvas(PAINT.orig.back, n => roomParts[PAINT.mask[n]]);
   const lamp = part('lamp'), radio = part('radio');
   const byCol = (list, t) => (n, p, i) => (t && list.includes(p[i] + ',' + p[i + 1] + ',' + p[i + 2]) ? t : null);
@@ -1645,7 +1648,7 @@ function partAt(p) {
   if (inZ(RADIO, p)) return 'radio';
   const x = Math.floor(p.x), y = Math.floor(p.y);
   if (x < 0 || y < 0 || x >= W || y >= H) return null;
-  return [null, 'walls', 'dresser', 'rug'][PAINT.mask[y * W + x]];
+  return [null, 'walls', 'dresser', 'rug', 'floor'][PAINT.mask[y * W + x]];
 }
 function selHsl() {
   const k = PAINT.sel;
